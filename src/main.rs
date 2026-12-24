@@ -3151,4 +3151,206 @@ mod tests {
     assert_eq!(entries["explicit"].1, target_dir.join("tests/explicit"));
     assert_eq!(entries["other"].0, project_dir.join("tests/other.cc"));
   }
+
+  fn strings(items: &[&str]) -> Vec<String> {
+    items.iter().map(|item| (*item).to_string()).collect()
+  }
+
+  fn write_file_with_mode(path: &Path, contents: &str, mode: u32) {
+    write_file(path, contents);
+    #[cfg(unix)]
+    {
+      use std::os::unix::fs::PermissionsExt;
+      fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("set permissions");
+    }
+    #[cfg(not(unix))]
+    {
+      let _ = mode;
+    }
+  }
+
+  #[test]
+  fn is_executable_file_checks_file_type_and_permissions() {
+    let tmp = TempDir::new("executable-file");
+    let executable = tmp.path().join("run.sh");
+    let plain = tmp.path().join("plain.txt");
+    let directory = tmp.path().join("subdir");
+    write_file_with_mode(&executable, "#!/bin/sh\n", 0o755);
+    write_file_with_mode(&plain, "data\n", 0o644);
+    fs::create_dir_all(&directory).expect("create directory");
+
+    assert!(is_executable_file(&executable));
+    assert!(!is_executable_file(&plain));
+    assert!(!is_executable_file(&directory));
+    assert!(!is_executable_file(&tmp.path().join("missing")));
+  }
+
+  #[test]
+  fn find_in_path_handles_slash_paths_without_mutating_path() {
+    let tmp = TempDir::new("find-in-path");
+    let executable = tmp.path().join("tool-exe");
+    let plain = tmp.path().join("tool-plain");
+    write_file_with_mode(&executable, "#!/bin/sh\n", 0o755);
+    write_file_with_mode(&plain, "data\n", 0o644);
+    let executable_arg = executable.to_string_lossy().into_owned();
+    let plain_arg = plain.to_string_lossy().into_owned();
+    let missing_arg = tmp.path().join("missing").to_string_lossy().into_owned();
+
+    assert_eq!(find_in_path(&executable_arg), Some(executable));
+    assert_eq!(find_in_path(&plain_arg), None);
+    assert_eq!(find_in_path(&missing_arg), None);
+  }
+
+  #[test]
+  fn split_shell_flags_handles_quotes_escapes_and_errors() {
+    assert_eq!(
+      split_shell_flags(r#"-I"/a b" foo'bar baz'"#).expect("tokenize"),
+      strings(&["-I/a b", "foobar baz"])
+    );
+    assert_eq!(
+      split_shell_flags(r#"foo\ bar baz"#).expect("tokenize"),
+      strings(&["foo bar", "baz"])
+    );
+    assert_eq!(split_shell_flags("\"\" '' ").expect("tokenize"), strings(&["", ""]));
+    assert_eq!(split_shell_flags("a\"\"b").expect("tokenize"), strings(&["ab"]));
+    assert_eq!(split_shell_flags(r#""a\"b""#).expect("tokenize"), strings(&["a\"b"]));
+    assert_eq!(split_shell_flags(r#""a\\b""#).expect("tokenize"), strings(&["a\\b"]));
+    assert_eq!(split_shell_flags(r#""a\$b""#).expect("tokenize"), strings(&["a$b"]));
+    assert_eq!(split_shell_flags(r#""a\`b""#).expect("tokenize"), strings(&["a`b"]));
+    assert_eq!(split_shell_flags(r#""a\xb""#).expect("tokenize"), strings(&["a\\xb"]));
+    assert_eq!(
+      split_shell_flags("héllo 世界 \"ç a\"").expect("tokenize"),
+      strings(&["héllo", "世界", "ç a"])
+    );
+    assert!(split_shell_flags("   ").expect("tokenize").is_empty());
+
+    let single = split_shell_flags("'unterminated").expect_err("unclosed single quote");
+    assert!(single.contains("single quote"), "unexpected error: {single}");
+    let double = split_shell_flags(r#""unterminated"#).expect_err("unclosed double quote");
+    assert!(double.contains("double quote"), "unexpected error: {double}");
+    let trailing = split_shell_flags(r#"foo\"#).expect_err("trailing backslash");
+    assert!(trailing.contains("backslash"), "unexpected error: {trailing}");
+    let trailing_double = split_shell_flags(r#""foo\"#).expect_err("trailing double-quoted backslash");
+    assert!(trailing_double.contains("backslash"), "unexpected error: {trailing_double}");
+  }
+
+  #[test]
+  fn format_ninja_shell_flags_quotes_only_when_needed() {
+    let flags = strings(&["-O3", "-Wall", "-I/usr/include", "-I/a b", "-Wl,-rpath,$ORIGIN", "a'b", ""]);
+    assert_eq!(
+      format_ninja_shell_flags(&flags),
+      "-O3 -Wall -I/usr/include '-I/a b' '-Wl,-rpath,$$ORIGIN' 'a'\\''b' ''"
+    );
+    for token in [
+      "a\"b", "a\\b", "a$b", "a`b", "a;b", "a&b", "a|b", "a<b", "a>b", "a(b", "a)b", "a*b", "a?b", "a#b", "a~b", "a!b",
+    ] {
+      let formatted = format_ninja_shell_flags(&[token.to_string()]);
+      assert!(
+        formatted.starts_with('\'') && formatted.ends_with('\''),
+        "token {token:?} was not quoted: {formatted}"
+      );
+    }
+  }
+
+  #[test]
+  fn is_path_excluded_matches_project_relative_posix_globs() {
+    let project_dir = Path::new("/proj");
+    let excluded = |rel: &str, patterns: &[&str]| {
+      let path = project_dir.join(rel);
+      let excludes: Vec<String> = patterns.iter().map(|pattern| (*pattern).to_string()).collect();
+      is_path_excluded(project_dir, &path, &excludes)
+    };
+
+    assert!(excluded("src/a.cc", &["src/*.cc"]));
+    assert!(!excluded("src/sub/a.cc", &["src/*.cc"]));
+    assert!(excluded("src/wip.cc", &["src/**/wip.cc"]));
+    assert!(excluded("src/a/b/wip.cc", &["src/**/wip.cc"]));
+    assert!(excluded("src/a/b/leaf.cc", &["src/**"]));
+    assert!(!excluded("other/a/b/leaf.cc", &["src/**"]));
+    assert!(excluded("src/foo.cc", &["src/f?o.cc"]));
+    assert!(!excluded("src/fo.cc", &["src/f?o.cc"]));
+    assert!(!excluded("src/f/oo.cc", &["src/f?o.cc"]));
+    assert!(excluded("src/gen", &["src/gen/"]));
+    assert!(excluded("src/gen/a.cc", &["src/gen/"]));
+    assert!(!excluded("src/generated/a.cc", &["src/gen/"]));
+    assert!(excluded("src/gen2", &["src/gen*/"]));
+    assert!(excluded("src/generated/a.cc", &["src/gen*/"]));
+    assert!(!excluded("src/builder.cc", &["build"]));
+    assert!(!excluded("src/generated/a.cc", &["src/gen"]));
+    assert!(!excluded("src/a.cc", &["", ".", "./"]));
+    assert!(excluded(r"src\gen\file.cc", &["src/gen/"]));
+    assert!(excluded("src/gen/file.cc", &[r"src\gen\"]));
+    assert!(excluded("./src//gen//file.cc", &["src/gen/"]));
+    assert!(excluded("src/日本語.cc", &["src/日本語.cc"]));
+    assert!(excluded("src/日本語.cc", &["src/*.cc"]));
+    assert!(excluded("src/日.cc", &["src/?.cc"]));
+    assert!(!is_path_excluded(
+      project_dir,
+      Path::new("/other/src/a.cc"),
+      &["**".to_string()]
+    ));
+  }
+
+  #[test]
+  fn inline_moc_detection_skips_comments_strings_and_word_fragments() {
+    let tmp = TempDir::new("inline-moc-detect");
+    let source = tmp.path().join("foo.cc");
+    write_file(
+      &source,
+      "// Q_OBJECT\n/* Q_OBJECT */\nconst char* s = \"Q_OBJECT\";\n#include \"foo.moc\"\n",
+    );
+    assert_eq!(detect_inline_moc(&source), None);
+
+    write_file(&source, "class X { MY_Q_OBJECT Q_OBJECT_FAKE };\n#include \"foo.moc\"\n");
+    assert_eq!(detect_inline_moc(&source), None);
+
+    write_file(&source, "class X { Q_OBJECT };\n  #   include   \"foo.moc\"\n");
+    assert_eq!(detect_inline_moc(&source), Some("foo.moc".to_string()));
+
+    write_file(&source, "class X { Q_GADGET };\n#include \"foo.moc\"\n");
+    assert_eq!(detect_inline_moc(&source), Some("foo.moc".to_string()));
+
+    write_file(&source, "namespace N { Q_NAMESPACE }\n#include \"foo.moc\"\n");
+    assert_eq!(detect_inline_moc(&source), Some("foo.moc".to_string()));
+
+    write_file(&source, "class X { Q_OBJECT };\n#include \"bar.moc\"\n");
+    assert_eq!(detect_inline_moc(&source), None);
+
+    write_file(&source, "class X { Q_OBJECT };\n#include \"moc_foo.cpp\"\n");
+    assert_eq!(detect_inline_moc(&source), None);
+  }
+
+  #[test]
+  fn scan_project_files_sorts_inline_moc_sources_and_ignores_headers_and_c_files() {
+    let tmp = TempDir::new("inline-moc-scan");
+    let root = tmp.path();
+    write_file(
+      &root.join("include/foo.hpp"),
+      "#pragma once\nclass H { Q_OBJECT };\n#include \"foo.moc\"\n",
+    );
+    write_file(
+      &root.join("src/z/widget.cc"),
+      "class Z { Q_OBJECT };\n#include \"widget.moc\"\n",
+    );
+    write_file(
+      &root.join("src/a/widget.cc"),
+      "class A { Q_OBJECT };\n#include \"widget.moc\"\n",
+    );
+    write_file(
+      &root.join("src/bin/tool.cc"),
+      "class T { Q_OBJECT };\n#include \"tool.moc\"\n",
+    );
+    write_file(&root.join("src/ignore.c"), "Q_OBJECT\n#include \"ignore.moc\"\n");
+
+    let files = scan_project_files(root, &[]);
+    assert!(files.moc_headers.contains(&root.join("include/foo.hpp")));
+    assert_eq!(
+      files.moc_inline,
+      vec![
+        (root.join("src/a/widget.cc"), "widget.moc".to_string()),
+        (root.join("src/bin/tool.cc"), "tool.moc".to_string()),
+        (root.join("src/z/widget.cc"), "widget.moc".to_string()),
+      ]
+    );
+  }
 }
