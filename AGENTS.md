@@ -14,24 +14,27 @@ Guidelines for AI coding agents working on **Jekt**, a Cargo-like C++ and C buil
 
 ```text
 Cargo.toml                  # package "jekt" v0.1.0, edition = "2024"
-src/cli.rs                  # clap derive CLI types + ResolvedBuildConfig
-src/install.rs              # install prefix/DESTDIR staging, file copy, installed .pc planning
+src/cli.rs                  # clap derive CLI types (incl. CleanArgs/UninstallArgs) + ResolvedBuildConfig
+src/clean.rs                # clean profile validation, compile_commands symlink check, target removal
+src/install.rs              # install/uninstall planning (InstallPlan/plan_install_targets), staging, copy/remove, .pc
 src/manifest.rs             # Jekt.toml schema, manifest loading, deps, version translation
 src/scaffold.rs             # new/init templates and sanitize_ident
 src/scanner.rs              # extensions, glob excludes, scanning, targets, Qt/.moc detection, fingerprint
 src/pkgconf.rs              # pkgconf resolution, shell tokenizer, PATH/tool lookup, build/install .pc writers
 src/ninja.rs                # Ninja generation, LTO/ar, quoting/escaping, compdb sync
 src/main.rs                 # mod declarations, main/run orchestration, unit tests
+tests/clean.rs              # 8 integration tests for jekt clean
 tests/install.rs            # 8 integration tests for jekt install
 tests/section5_items.rs     # 7 integration tests (items 1-6, Clang ThinLTO)
 tests/items_7_9.rs          # 6 integration tests for items 7-9
+tests/uninstall.rs          # 7 integration tests for jekt uninstall
 AGENTS.md                   # agent guidelines
 README.md                   # project overview and quickstart
 spec/manifest.md            # Jekt.toml schema reference
 spec/build-pipeline.md      # build/scanner/Qt/regeneration behavior
 ```
 
-- **Tests:** 19 unit tests in `src/main.rs` + 21 integration tests (`8` in `tests/install.rs`, `7` in `tests/section5_items.rs`, `6` in `tests/items_7_9.rs`).
+- **Tests:** 21 unit tests in `src/main.rs` + 36 integration tests (`8` in `tests/clean.rs`, `8` in `tests/install.rs`, `6` in `tests/items_7_9.rs`, `7` in `tests/section5_items.rs`, `7` in `tests/uninstall.rs`).
 - **Crates:** `clap` (4.5, `derive`), `serde` (1.0, `derive`), `toml` (0.8), `walkdir` (2.5).
 - **Runtime prerequisites:** `ninja`, `pkgconf` (or pass `--pkgconf pkg-config`), `gcc`/`g++` (or `clang`/`clang++`), `ar`; Qt5/Qt6 `moc`/`uic`/`rcc` for Qt projects.
 
@@ -45,7 +48,7 @@ spec/build-pipeline.md      # build/scanner/Qt/regeneration behavior
   - Use `snake_case` functions/variables, `PascalCase` types, `UPPER_SNAKE_CASE` constants.
   - Current error type across the modules is `Result<T, String>`; match this style rather than introducing `anyhow` unrequested.
 - **Scaffolded C/C++ style:** C++ defaults to `c++23` with `.cc` / `.hh`; C defaults to `c17` with `.c` / `.h` and `extern "C"` guards.
-- **Keep diffs minimal and focused.** Keep changes within the existing module boundaries (`cli`, `install`, `manifest`, `scaffold`, `scanner`, `pkgconf`, `ninja`, `main`) and do not add crate dependencies unless the task calls for it.
+- **Keep diffs minimal and focused.** Keep changes within the existing module boundaries (`cli`, `clean`, `install`, `manifest`, `scaffold`, `scanner`, `pkgconf`, `ninja`, `main`) and do not add crate dependencies unless the task calls for it.
 - **Tests:** Use unique temp directories with `Drop` cleanup; skip external-tool-dependent checks cleanly with an explicit printed reason.
 
 ## 4. Implemented Architecture & Key Mechanics
@@ -58,7 +61,10 @@ spec/build-pipeline.md      # build/scanner/Qt/regeneration behavior
   - `jekt test [common build opts]`
   - `jekt generate [common build opts]`
   - `jekt install [common build opts] [--prefix <PATH>] [--destdir <PATH>] [--bin <NAME>] [--dry-run]`
+  - `jekt clean [--release | --profile <NAME>] [--dry-run]`
+  - `jekt uninstall [--prefix <PATH>] [--destdir <PATH>] [--bin <NAME>] [--dry-run]`
 - **Install:** defaults to the `release` profile and `$HOME/.jekt`; `--prefix` overrides the prefix, `--destdir`/`DESTDIR` stages under a destdir, `--bin` installs only one binary, and `--dry-run` prints `[dry-run]` plans. A `PATH` warning is printed when installed binaries' `<prefix>/bin` is not in `PATH`.
+- **Clean/uninstall:** `jekt clean` removes full `target/` or one validated profile directory; `jekt uninstall` removes plan-based installed artifacts from the resolved prefix/destdir without Ninja, pkgconf, or fingerprinting. Neither runs build-tree generation.
 - **Templates:** `bin`, `lib`, `header-only`, `qt`, `c-bin`, `c-lib`, `mixed`.
 - **Manifest schema and defaults:** see [spec/manifest.md](spec/manifest.md).
 - **Discovery, excludes, compilation, linking, flag quoting, LTO/ar, pkgconf, workspace graph, Qt MOC/UIC/RCC (including inline `.moc`), fingerprinting, regeneration, `compile_commands.json`, and cache-hit target resolution:** see [spec/build-pipeline.md](spec/build-pipeline.md).
@@ -67,8 +73,8 @@ spec/build-pipeline.md      # build/scanner/Qt/regeneration behavior
 
 - Section 5 items 1–10 from the previous baseline are resolved: LTO/`ar` handling, `$ORIGIN` escaping, `regenerate_ninja` forwarding, cache-hit target fallbacks, workspace cycle/diamond handling, flag tokenization/quoting and glob excludes, inline Qt `.moc` support, pure-Rust Qt tool lookup, and automated unit/integration tests.
 - Inline Qt `.moc` detection covers C++ sources under `src/` with an exact `#include "<stem>.moc"` only. `examples/`, `tests/`, and header-generated `#include "moc_<stem>.cpp"` patterns are out of scope.
-- `jekt install` scope is intentionally minimal: no uninstall or manifest tracking, no recursive workspace install, and no `rpath` rewriting/`ldconfig`.
-- Optional future work: `jekt clean`, `jekt add`/`remove`, `Jekt.lock`, C++20 modules (`dyndep`), and Windows/MSVC adapter layer.
+- `jekt install`/`jekt uninstall` use plan-based uninstall without an install manifest, so removed headers or renamed binaries from earlier installs are not tracked; no recursive workspace install and no `rpath` rewriting/`ldconfig`.
+- Optional future work: `jekt add`/`remove`, `Jekt.lock`, C++20 modules (`dyndep`), and Windows/MSVC adapter layer.
 - Clippy: `cargo clippy --all-targets -- -D warnings` must pass with zero warnings.
 
 ## 6. Verification Commands

@@ -63,6 +63,17 @@ DESTDIR=/tmp/stage jekt install --prefix /usr/local
 jekt install --dry-run
 jekt install --bin tool
 jekt install --profile dev
+
+# Clean build artifacts and uninstall installed artifacts
+jekt clean
+jekt clean --profile dev
+jekt clean --release
+jekt clean --dry-run
+jekt uninstall
+jekt uninstall --prefix /usr/local
+jekt uninstall --destdir /tmp/stage --prefix /usr/local
+jekt uninstall --bin tool
+jekt uninstall --dry-run
 ```
 
 ### Commands
@@ -81,6 +92,10 @@ jekt install --profile dev
   Generate `build.ninja` and `compile_commands.json` without building.
 - `jekt install [common build options] [--prefix <PATH>] [--destdir <PATH>] [--bin <NAME>] [--dry-run]`
   Build with `release` default and install binaries, libraries, headers, and `.pc` files. Default prefix is `$HOME/.jekt`; `--destdir`/`DESTDIR` stages under a destdir; `--bin` installs only one binary; `--dry-run` prints `[dry-run]` plans.
+- `jekt clean [--release | --profile <NAME>] [--dry-run]`
+  Remove `target/` or one validated profile directory plus a matching root `compile_commands.json` symlink.
+- `jekt uninstall [--prefix <PATH>] [--destdir <PATH>] [--bin <NAME>] [--dry-run]`
+  Plan-based removal of installed binaries, libraries, headers, and `.pc` files from the resolved prefix/destdir; no Ninja or build generation is invoked.
 
 For libraries installed under the default `$HOME/.jekt` prefix, downstream tools typically need:
 
@@ -99,7 +114,7 @@ export LD_LIBRARY_PATH="$HOME/.jekt/lib"  # shared libraries
 cargo test
 ```
 
-The repository contains 19 unit tests in `src/main.rs` and 21 integration tests (`8` in `tests/install.rs`, `7` in `tests/section5_items.rs`, `6` in `tests/items_7_9.rs`).
+The repository contains 21 unit tests in `src/main.rs` and 36 integration tests (`8` in `tests/clean.rs`, `8` in `tests/install.rs`, `6` in `tests/items_7_9.rs`, `7` in `tests/section5_items.rs`, `7` in `tests/uninstall.rs`).
 
 - Integration tests create isolated temporary directories and clean them with `Drop` guards.
 - Checks that depend on external tools (`gcc`/`g++`, `ninja`, `readelf`, `pkgconf`, Qt tools) print an explicit `SKIP` reason instead of passing silently.

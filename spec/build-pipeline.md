@@ -219,4 +219,20 @@ Arguments are POSIX single-quoted and `$` is escaped as `$$` for Ninja (`quote_n
 - **`--bin`:** installs only the named binary and skips libraries, headers, and `.pc` files; an unknown name returns a clear `Binary target '<name>' not found` error. If no binaries and no library target exist, install returns a clear error.
 - **`--dry-run`:** bypasses fingerprinting, `build.ninja`/`.build_state`/`compile_commands.json` generation, Ninja, and all filesystem writes; it prints `[dry-run]` planned lines for each binary/library/header/`.pc` action.
 - **`PATH` warning:** after installing at least one binary, when no destdir is used and not in dry-run mode, `<prefix>/bin` is checked against `PATH` (lexical comparison with canonical-path fallback); if absent, stderr prints: `warning: <prefix>/bin is not in PATH; add it to run installed binaries directly (e.g. export PATH="<prefix>/bin:$PATH")`.
-- **Out of scope:** no uninstall or manifest tracking, no recursive workspace install, and no `rpath` rewriting/`ldconfig`.
+- **Out of scope:** no recursive workspace install and no `rpath` rewriting/`ldconfig`; uninstall is plan-based without install-manifest tracking.
+
+## Cleaning (`jekt clean`)
+
+- **Project requirement:** `Jekt.toml` must exist in the current directory; otherwise clean fails without touching an unrelated `target/`.
+- **Targets:** no profile flags remove the entire `target/` directory; `--release` removes only `target/release/`; `--profile <NAME>` removes only `target/<NAME>/`. Profile names are rejected when empty, `.`, or containing `/`, `\`, or `..`.
+- **Root `compile_commands.json`:** checked via `fs::symlink_metadata`; only symlinks whose target resolves inside the cleaned directory (relative targets resolved against the link parent, absolute targets under `target/...`, lexical `.`/`..` normalization) are removed. Regular files and symlinks pointing elsewhere are preserved.
+- **Modes:** `--dry-run` prints `[dry-run] remove ...` without deleting; already-absent targets print `Nothing to clean` and exit 0. Clean never runs fingerprinting, Ninja, or `compile_commands.json` generation.
+
+## Uninstallation (`jekt uninstall`)
+
+- **Shared planning:** install and uninstall share `InstallPlan` / `plan_install_targets` to derive binary destinations, the optional library destination, public header destinations (respecting `[build].exclude`), and the optional `.pc` path. Uninstall has no build-profile/compiler/feature/pkgconf flags and never runs Ninja, pkgconf, fingerprinting, or `build.ninja` generation.
+- **Prefix/staging:** `--prefix` (relative paths made absolute against cwd) or `$HOME/.jekt` with missing/empty `HOME` as an error; `--destdir` wins over a non-empty `DESTDIR`; `join_destdir` strips prefix root/leading `/` before staging.
+- **Removal:** removes each planned existing destination file idempotently (missing files are skipped), printing removed paths or `Nothing to uninstall` when none exist. `--bin <NAME>` targets only that binary (skipping library/headers/`.pc`) and errors if the name is unknown; projects with neither binaries nor a lib target error clearly.
+- **`--dry-run`:** prints `[dry-run] remove ...` only for existing planned files and deletes nothing.
+- **Header pruning:** after removing planned headers, empty parent directories strictly inside `<stage_prefix>/include` are pruned bottom-up; `<stage_prefix>/include`, `bin/`, `lib/`, `lib/pkgconfig/`, and the stage prefix itself are never removed.
+- **Tracking limit:** uninstall has no install manifest, so headers removed from the source tree or binaries renamed/deleted since an earlier install are not discovered or removed.
