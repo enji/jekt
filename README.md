@@ -103,6 +103,13 @@ jekt pkg-rm fmt libfoo
 
 `src/lib.*` targets without a `[lib]` table default to static libraries with `export-pc = true`; internal-only libraries can add `[lib]` with `export-pc = false` to opt out of `.pc` export.
 
+### Qt and MOC
+
+- Source-local inline `#include "<stem>.moc"` is supported in C++ sources under `src/` (including `src/bin/*` and `src/main.*`), `examples/` (`examples/<name>.<ext>` and `examples/<name>/main.<ext>`), and `tests/` (recursive). Explicit `[[bin]]` sources outside `src/` and non-`main` nested files under `examples/<name>/` are not scanned.
+- Shared `src/` implementation files can use `#include "<optional_dir>/moc_<stem>.cpp"` to inline a project header's generated MOC. Standalone `moc_<flat_id>.cc` generation is suppressed for inlined headers; ambiguity, duplicate includes, and use from binaries, `examples/`, or `tests/` are errors. Generated header MOC files include the header itself, so headers should use `#pragma once` or include guards.
+- `src/qt.rs` uses lexer-based comment/string/raw-string handling and exact macro detection for `Q_OBJECT`, `Q_GADGET`, `Q_NAMESPACE`, and `Q_NAMESPACE_EXPORT`. Inline MOC compile dependencies are implicit (`|`) before order-only UI dependencies (`||`), with per-source `-I<moc_dir>` overrides; `compile_commands.json` excludes generated `.moc` and inlined `moc_*.cpp` files as standalone translation units.
+- Current `qt_moc` limitations: no `-std`, no MOC depfiles, no per-header `-I`, and `dev-dependencies` include flags are not passed to `qt_moc`.
+
 ### `Jekt.lock`
 
 `jekt generate`, `build`, `test`, and `run` maintain a Stage 1 `Jekt.lock` for reproducible dependency resolution. By default a missing lockfile is created; if dependencies drift, Jekt prints a warning diff to stderr and leaves the existing lockfile untouched. Use `--locked` in CI to fail before `build.ninja` or Ninja when the lockfile is missing or stale, or `--update-lock` to refresh it (identical files are not rewritten).
@@ -176,11 +183,11 @@ export LD_LIBRARY_PATH="$HOME/.jekt/lib"  # shared libraries
 cargo test
 ```
 
-The repository contains 39 unit tests and 61 integration tests (`8` in `tests/clean.rs`, `4` in `tests/export_pc.rs`, `8` in `tests/install.rs`, `6` in `tests/items_7_9.rs`, `10` in `tests/lockfile.rs`, `6` in `tests/pkg_edit.rs`, `5` in `tests/pkg_query.rs`, `7` in `tests/section5_items.rs`, `7` in `tests/uninstall.rs`).
+The repository contains 50 unit tests and 72 integration tests (`8` in `tests/clean.rs`, `4` in `tests/export_pc.rs`, `8` in `tests/install.rs`, `6` in `tests/items_7_9.rs`, `10` in `tests/lockfile.rs`, `6` in `tests/pkg_edit.rs`, `5` in `tests/pkg_query.rs`, `11` in `tests/qt_inline_moc.rs`, `7` in `tests/section5_items.rs`, `7` in `tests/uninstall.rs`).
 
 - Integration tests create isolated temporary directories and clean them with `Drop` guards.
 - Checks that depend on external tools (`gcc`/`g++`, `ninja`, `readelf`, `pkgconf`, Qt tools) print an explicit `SKIP` reason instead of passing silently.
-- The live Qt5 build/run test probes `pkgconf Qt5Core Qt5Widgets`, Qt5 `moc`/`uic`/`rcc`, `g++`, and `ninja`; it runs when those prerequisites are available and skips cleanly otherwise.
+- The live Qt5 tests probe Qt5 `pkgconf` packages, Qt5 `moc`/`uic`/`rcc`, `g++`, and `ninja`; they cover inline `.moc` in examples/tests and header-MOC inlining, running when prerequisites are available and skipping cleanly otherwise.
 
 ## Documentation
 

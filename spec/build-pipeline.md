@@ -29,7 +29,7 @@ Discovery conventions:
   - Examples: `examples/<name>`
   - Tests: `tests/<name>`
   - `.pc` export: `pkgconfig/<lib-name>.pc`
-  - Qt generated files: `qt/moc/`, `qt/moc_inline/<flat_id>/`, `qt/ui/`, `qt/rcc/`
+  - Qt generated files: `qt/moc/`, `qt/moc_inline/<source_flat_id>/<included>`, `qt/ui/`, `qt/rcc/`
 
 ## Exclude matching
 
@@ -145,23 +145,30 @@ Linker selection (`link_c` vs `link_cxx`):
   - `qt_moc_<prefix>`: `<moc> $defines $includes $in -o $out`.
   - `qt_uic_<prefix>`: `<uic> $in -o $out`.
   - `qt_rcc_<prefix>`: `<rcc> $in -o $out`.
+- Lexer-based scanning (`src/qt.rs`):
+  - `scan_cpp_source` skips `//` comments, `/* ... */` comments, double-quoted strings, char literals, and C++ raw string literals (`R"`, `u8R"`, `uR"`, `UR"`, `LR"`).
+  - Raw prefixes require a non-identifier character immediately before the prefix; delimiters are 0..=16 chars before `(` excluding whitespace, `\`, and `)`. Raw contents are blanked with spaces (preserving newlines) in both `include_code` and `macro_code`; malformed or unterminated raw strings degrade safely without panicking or looping.
+  - `contains_qt_macro` reads a file, runs `scan_cpp_source`, and uses `has_qt_macro_in_code` to match exact identifiers `Q_OBJECT`, `Q_GADGET`, `Q_NAMESPACE`, and `Q_NAMESPACE_EXPORT`. This rejects substring, comment, string, and raw-string false positives; `#if 0` / `#ifdef` guards remain unevaluated.
+  - `moc_headers` is sorted and deduplicated after scanning.
 - Header MOC:
-  - Headers under `src/` and `include/` are scanned by line-based `contains_qt_macro` (lines not starting with `//` containing `Q_OBJECT`, `Q_GADGET`, or `Q_NAMESPACE`).
-  - Each header generates `target/<profile>/qt/moc/moc_<flat_id>.cc`, compiled to `target/<profile>/obj/<package>/qt_moc/moc_<flat_id>.o` and linked via extra Qt objects.
+  - Headers under `src/` and `include/` with a Qt macro become `moc_headers`.
+  - Each non-inlined header generates `target/<profile>/qt/moc/moc_<flat_id>.cc`, compiled to `target/<profile>/obj/<package>/qt_moc/moc_<flat_id>.o` and linked via extra Qt objects.
 - UIC/RCC:
   - `.ui` files generate `target/<profile>/qt/ui/ui_<stem>.h`; that directory is added to `-I` when Qt and UI files exist.
   - `.qrc` files generate `target/<profile>/qt/rcc/qrc_<flat_id>.cc` and compile to `target/<profile>/obj/<package>/qt_rcc/qrc_<flat_id>.o`.
   - Generated UI headers are attached to affected compile edges as order-only deps `|| ui_*.h`; generated header MOC/RCC compile edges also use that order dependency.
-- Inline `.moc` includes:
-  - Scans non-header C++ sources under `src/` (including `src/bin/*` and `src/main.*`; `.c` files excluded) with ignore/exclude filters applied.
-  - A comment/string-aware scanner skips `//`, `/* ... */`, and string/char literals for macro search and enforces identifier word boundaries for `Q_OBJECT`, `Q_GADGET`, and `Q_NAMESPACE`.
-  - Detects quoted `#include "<stem>.moc"` (optional whitespace after `#` and around `include`) where `<stem>` matches the source file stem.
-  - Registers an inline entry only when both a Qt macro and a matching include are present; entries are stored sorted and deduplicated by source path in `ProjectFiles.moc_inline`.
-  - Header-generated `#include "moc_<stem>.cpp"`, `examples/`, and `tests/` are out of scope.
-  - When Qt tools are active, emits a `qt_moc` edge from the source itself to `target/<profile>/qt/moc_inline/<flat_id>/<stem>.moc` (per-source flat directory avoids collisions for same stems).
-  - No standalone compile edge or `.o` is emitted for the generated `.moc`.
-  - The owning source's `cxx_compile` edge (shared `src/`, `src/bin/*`, explicit `[[bin]]`) receives order-only `|| <moc_out>` combined with UI order deps and per-source `-I<per-source-moc-dir>` in an overridden `includes = ...` line; the global `includes` variable stays clean.
-  - `ProjectFiles.moc_inline` is included in the state fingerprint.
+- Source-local inline `.moc` includes:
+  - Scans non-header C++ sources under `src/` (including `src/bin/*` and `src/main.*`), `examples/` (`examples/<name>.<ext>` and `examples/<name>/main.<ext>`), and `tests/` (recursive `test_sources`) with ignore/exclude filters applied. Explicit `[[bin]]` sources outside `src/` and non-`main` nested files under `examples/<name>/` are not scanned; `.c` files are excluded.
+  - Detects quoted `#include "<stem>.moc"` (optional whitespace after `#` and around `include`) where `<stem>` matches the source file stem. Registers an inline entry only when both a recognized Qt macro and the matching include are present; entries are sorted and deduplicated by source path in `ProjectFiles.moc_inline`.
+  - When Qt tools are active, emits a `qt_moc` edge from the source itself to `target/<profile>/qt/moc_inline/<source_flat_id>/<stem>.moc`. No standalone compile edge or `.o` is emitted for the generated `.moc`.
+  - Source compile edges receive implicit deps `| <moc_out>` (sorted/deduped through `format_compile_deps`) strictly before order-only UI deps `|| <ui_headers>`, plus one deduplicated per-source `-I<source_moc_dir>` override. `src_sources`/binaries merge into `includes`; `examples/` and `tests/` merge into `dev_includes`; global `includes`/`dev_includes` stay clean.
+- Header-MOC inlining (`#include "<optional_dir>/moc_<stem>.cpp"`):
+  - `detect_header_moc_includes` accepts quoted `"..."` only (angle brackets ignored), normalizes `\` to `/`, collapses `.`/`..` safely, rejects paths escaping the project root or containing empty segments, and accepts only final filenames matching `moc_<non-empty-stem>.cpp` (rejecting `moc_.cpp`, `my_moc_foo.cpp`, `moc_foo.cc`). Returned includes are sorted and deduplicated.
+  - `plan_header_moc_inlines` resolves each include against sorted/deduped `moc_headers`: path-qualified includes try `<includer_dir>/<dir>/<stem>`, `src/<dir>/<stem>`, `include/<dir>/<stem>`, and project-root `<dir>/<stem>`; unqualified includes prefer a same-directory match, then fall back to matching header stems across all `moc_headers`.
+  - Error diagnostics: ambiguity when 2+ headers match (listing candidates), duplicate header MOC include across distinct shared `src/` sources (naming header and both sources), and ownership errors for binary entries (`bin_entry_set`, direct `src/bin/*`, `[[bin]]`), `examples/`, or `tests/` sources. The current `src/bin/` prefix rule also rejects nested `src/bin/sub/*` files.
+  - Non-fatal warnings: when no `moc_headers` match exists but a matching non-Qt-macro header file exists under `src/` or `include/`, Jekt prints a warning and leaves the include to the compiler. If no matching header exists at all, the include is silently passed through to the compiler.
+  - For resolved headers, standalone `moc_<flat_id>.cc` generation and `extra_qt_objs` inclusion are suppressed. Each assignment emits `build target/<profile>/qt/moc_inline/<source_flat_id>/<included>: qt_moc_<prefix> <header>`; the owning source compile edge receives sorted/deduped implicit `|` deps for all assigned outputs (and `|| ui_*` when applicable) plus one deduplicated `-I<source_moc_dir>` override. Inlined `moc_*.cpp` files are omitted from `compile_commands.json` as standalone translation units while their `-I` path is present on the including source entry.
+- Current `qt_moc` limitations: no `-std`, no MOC depfiles, no per-header `-I`, and `dev-dependencies` include flags are not passed to `qt_moc`. Generated header MOC files include the header itself, so headers should use `#pragma once` or an include guard to avoid redefinition in a TU that also includes the header directly.
 
 ## State, regeneration, compile_commands, and targets
 
@@ -170,10 +177,10 @@ Linker selection (`link_c` vs `link_cxx`):
 `target/<profile>/.build_state` stores a 16-hex-digit `DefaultHasher` fingerprint over:
 
 - CLI-resolved profile, features, `no_default_features`, `--cc`, `--cxx`, and `--pkgconf`.
-- Recursively per project: canonical project path, raw `Jekt.toml` text, and discovered file lists (`src_sources`, `bin_convention_sources`, `moc_headers`, `moc_inline`, `ui_files`, `qrc_files`, `example_sources`, `test_sources`).
+- Recursively per project: canonical project path, raw `Jekt.toml` text, and discovered file lists (`src_sources`, `bin_convention_sources`, `moc_headers`, `moc_header_includes`, `moc_inline`, `ui_files`, `qrc_files`, `example_sources`, `test_sources`).
 - Workspace dependency trees recursively (with a canonical `visited` set to avoid cycles).
 
-`build.ninja` is regenerated when `--force` is passed, `build.ninja` is missing, or the current fingerprint differs from `.build_state`. Adding/removing Qt macro or `#include "<stem>.moc"` detection output changes `moc_inline` and therefore triggers regeneration even when the source path list is unchanged.
+`build.ninja` is regenerated when `--force` is passed, `build.ninja` is missing, or the current fingerprint differs from `.build_state`. Adding/removing a Qt macro in a header (changing `moc_headers`) or `#include "<stem>.moc"` / `#include "moc_<stem>.cpp"` in a scanned source (changing `moc_inline` or `moc_header_includes`) triggers regeneration even when the source path list is unchanged.
 
 ### `regenerate_ninja` rule
 
@@ -193,7 +200,7 @@ Arguments are POSIX single-quoted and `$` is escaped as `$$` for Ninja (`quote_n
 - The JSON output is written to `target/<profile>/compile_commands.json`.
 - The project-root `compile_commands.json` is replaced by a relative symlink to `target/<profile>/compile_commands.json` (unix symlink; Windows file symlink fallback).
 - Refresh occurs when regeneration happened, the profile compdb is missing, or the root symlink is missing.
-- Inline `.moc` files are included by source compile edges, so `compile_commands.json` carries per-source `-I` overrides on `.cc` entries and contains no `.moc` compile entry; header-generated MOC `.cc` files continue to appear as normal `cxx_compile` entries.
+- Inline `.moc` files and header-inlined `moc_*.cpp` files are included by source compile edges, so `compile_commands.json` carries per-source `-I` overrides on those entries and contains no compile entry for the generated `.moc` / inlined `moc_*.cpp`; non-inlined header-generated MOC `.cc` files continue to appear as normal `cxx_compile` entries.
 
 ### Unified target resolution and cache-hit behavior
 
