@@ -14,19 +14,20 @@ Guidelines for AI coding agents working on **Jekt**, a Cargo-like C++ and C buil
 
 ```text
 Cargo.toml                  # package "jekt" v0.1.0, edition = "2024"
-src/cli.rs                  # clap derive CLI types (incl. CleanArgs/UninstallArgs) + ResolvedBuildConfig
+src/cli.rs                  # clap derive CLI types (incl. CleanArgs/UninstallArgs/pkg query args) + ResolvedBuildConfig
 src/clean.rs                # clean profile validation, compile_commands symlink check, target removal
 src/install.rs              # install/uninstall planning (InstallPlan/plan_install_targets), staging, copy/remove, .pc
 src/manifest.rs             # Jekt.toml schema, manifest loading, deps, version translation
 src/scaffold.rs             # new/init templates and sanitize_ident
 src/scanner.rs              # extensions, glob excludes, scanning, targets, Qt/.moc detection, fingerprint
-src/pkgconf.rs              # pkgconf resolution, shell tokenizer, PATH/tool lookup, build/install .pc writers
+src/pkgconf.rs              # pkgconf resolution, shell tokenizer, PATH/tool lookup, build/install .pc writers, pkg-* queries
 src/ninja.rs                # Ninja generation, LTO/ar, quoting/escaping, compdb sync
 src/main.rs                 # mod declarations, main/run orchestration, unit tests
 tests/clean.rs              # 8 integration tests for jekt clean
 tests/install.rs            # 8 integration tests for jekt install
-tests/section5_items.rs     # 7 integration tests (items 1-6, Clang ThinLTO)
 tests/items_7_9.rs          # 6 integration tests for items 7-9
+tests/pkg_query.rs          # 5 integration tests for pkg-list/pkg-search/pkg-info
+tests/section5_items.rs     # 7 integration tests (items 1-6, Clang ThinLTO)
 tests/uninstall.rs          # 7 integration tests for jekt uninstall
 AGENTS.md                   # agent guidelines
 README.md                   # project overview and quickstart
@@ -34,7 +35,7 @@ spec/manifest.md            # Jekt.toml schema reference
 spec/build-pipeline.md      # build/scanner/Qt/regeneration behavior
 ```
 
-- **Tests:** 21 unit tests in `src/main.rs` + 36 integration tests (`8` in `tests/clean.rs`, `8` in `tests/install.rs`, `6` in `tests/items_7_9.rs`, `7` in `tests/section5_items.rs`, `7` in `tests/uninstall.rs`).
+- **Tests:** 25 unit tests in `src/main.rs` + 41 integration tests (`8` in `tests/clean.rs`, `8` in `tests/install.rs`, `6` in `tests/items_7_9.rs`, `5` in `tests/pkg_query.rs`, `7` in `tests/section5_items.rs`, `7` in `tests/uninstall.rs`).
 - **Crates:** `clap` (4.5, `derive`), `serde` (1.0, `derive`), `toml` (0.8), `walkdir` (2.5).
 - **Runtime prerequisites:** `ninja`, `pkgconf` (or pass `--pkgconf pkg-config`), `gcc`/`g++` (or `clang`/`clang++`), `ar`; Qt5/Qt6 `moc`/`uic`/`rcc` for Qt projects.
 
@@ -63,8 +64,12 @@ spec/build-pipeline.md      # build/scanner/Qt/regeneration behavior
   - `jekt install [common build opts] [--prefix <PATH>] [--destdir <PATH>] [--bin <NAME>] [--dry-run]`
   - `jekt clean [--release | --profile <NAME>] [--dry-run]`
   - `jekt uninstall [--prefix <PATH>] [--destdir <PATH>] [--bin <NAME>] [--dry-run]`
+  - `jekt pkg-list [--pkgconf <BIN>] [--with-path <DIR>]... [--names-only]`
+  - `jekt pkg-search <QUERY> [--pkgconf <BIN>] [--with-path <DIR>]... [--names-only]`
+  - `jekt pkg-info <NAME> [--pkgconf <BIN>] [--with-path <DIR>]... [--static]`
 - **Install:** defaults to the `release` profile and `$HOME/.jekt`; `--prefix` overrides the prefix, `--destdir`/`DESTDIR` stages under a destdir, `--bin` installs only one binary, and `--dry-run` prints `[dry-run]` plans. A `PATH` warning is printed when installed binaries' `<prefix>/bin` is not in `PATH`.
 - **Clean/uninstall:** `jekt clean` removes full `target/` or one validated profile directory; `jekt uninstall` removes plan-based installed artifacts from the resolved prefix/destdir without Ninja, pkgconf, or fingerprinting. Neither runs build-tree generation.
+- **Read-only pkg queries:** flat `pkg-*` commands work outside a `Jekt.toml` project and never fingerprint, generate Ninja/compdb, invoke Ninja, or write files. Lookup order is `--pkgconf` -> valid local `[toolchain].pkgconf` -> `pkgconf`; `--with-path` prepends to inherited `PKG_CONFIG_PATH`; `pkg-search`/`pkg-list` share `--names-only`, and `pkg-info` supports `--static`.
 - **Templates:** `bin`, `lib`, `header-only`, `qt`, `c-bin`, `c-lib`, `mixed`.
 - **Manifest schema and defaults:** see [spec/manifest.md](spec/manifest.md).
 - **Discovery, excludes, compilation, linking, flag quoting, LTO/ar, pkgconf, workspace graph, Qt MOC/UIC/RCC (including inline `.moc`), fingerprinting, regeneration, `compile_commands.json`, and cache-hit target resolution:** see [spec/build-pipeline.md](spec/build-pipeline.md).
@@ -74,7 +79,7 @@ spec/build-pipeline.md      # build/scanner/Qt/regeneration behavior
 - Section 5 items 1–10 from the previous baseline are resolved: LTO/`ar` handling, `$ORIGIN` escaping, `regenerate_ninja` forwarding, cache-hit target fallbacks, workspace cycle/diamond handling, flag tokenization/quoting and glob excludes, inline Qt `.moc` support, pure-Rust Qt tool lookup, and automated unit/integration tests.
 - Inline Qt `.moc` detection covers C++ sources under `src/` with an exact `#include "<stem>.moc"` only. `examples/`, `tests/`, and header-generated `#include "moc_<stem>.cpp"` patterns are out of scope.
 - `jekt install`/`jekt uninstall` use plan-based uninstall without an install manifest, so removed headers or renamed binaries from earlier installs are not tracked; no recursive workspace install and no `rpath` rewriting/`ldconfig`.
-- Optional future work: `jekt add`/`remove`, `Jekt.lock`, C++20 modules (`dyndep`), and Windows/MSVC adapter layer.
+- Optional future work: `pkg-add`/`pkg-remove`, `Jekt.lock`, C++20 modules (`dyndep`), and Windows/MSVC adapter layer.
 - Clippy: `cargo clippy --all-targets -- -D warnings` must pass with zero warnings.
 
 ## 6. Verification Commands

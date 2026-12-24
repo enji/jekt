@@ -74,6 +74,15 @@ jekt uninstall --prefix /usr/local
 jekt uninstall --destdir /tmp/stage --prefix /usr/local
 jekt uninstall --bin tool
 jekt uninstall --dry-run
+
+# Read-only package queries (work outside a Jekt.toml project)
+jekt pkg-list
+jekt pkg-list --names-only
+jekt pkg-search zlib
+jekt pkg-search zlib --names-only
+jekt pkg-info zlib
+jekt pkg-info zlib --static
+jekt pkg-info zlib --with-path /usr/local/lib/pkgconfig --pkgconf pkgconf
 ```
 
 ### Commands
@@ -96,6 +105,12 @@ jekt uninstall --dry-run
   Remove `target/` or one validated profile directory plus a matching root `compile_commands.json` symlink.
 - `jekt uninstall [--prefix <PATH>] [--destdir <PATH>] [--bin <NAME>] [--dry-run]`
   Plan-based removal of installed binaries, libraries, headers, and `.pc` files from the resolved prefix/destdir; no Ninja or build generation is invoked.
+- `jekt pkg-list [--pkgconf <BIN>] [--with-path <DIR>]... [--names-only]`
+  Read-only listing of packages known to `pkgconf`; works outside a `Jekt.toml` project.
+- `jekt pkg-search <QUERY> [--pkgconf <BIN>] [--with-path <DIR>]... [--names-only]`
+  Case-insensitive substring search over package names and descriptions (empty/whitespace query errors; no matches exits 0 with a stderr notice).
+- `jekt pkg-info <NAME> [--pkgconf <BIN>] [--with-path <DIR>]... [--static]`
+  Show version, description, path, cflags, libs, requires, and private requires for a package.
 
 For libraries installed under the default `$HOME/.jekt` prefix, downstream tools typically need:
 
@@ -114,7 +129,7 @@ export LD_LIBRARY_PATH="$HOME/.jekt/lib"  # shared libraries
 cargo test
 ```
 
-The repository contains 21 unit tests in `src/main.rs` and 36 integration tests (`8` in `tests/clean.rs`, `8` in `tests/install.rs`, `6` in `tests/items_7_9.rs`, `7` in `tests/section5_items.rs`, `7` in `tests/uninstall.rs`).
+The repository contains 25 unit tests in `src/main.rs` and 41 integration tests (`8` in `tests/clean.rs`, `8` in `tests/install.rs`, `6` in `tests/items_7_9.rs`, `5` in `tests/pkg_query.rs`, `7` in `tests/section5_items.rs`, `7` in `tests/uninstall.rs`).
 
 - Integration tests create isolated temporary directories and clean them with `Drop` guards.
 - Checks that depend on external tools (`gcc`/`g++`, `ninja`, `readelf`, `pkgconf`, Qt tools) print an explicit `SKIP` reason instead of passing silently.
