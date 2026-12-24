@@ -24,7 +24,7 @@ src/scanner.rs              # extensions, glob excludes, scanning, targets, Qt/.
 src/pkg_edit.rs             # comment-preserving pkg-add/pkg-remove TOML editing, spec/version/Qt helpers, unit tests
 src/pkgconf.rs              # pkgconf resolution, shell tokenizer, PATH/tool lookup, build/install .pc writers, pkg-* queries, query_modversion
 src/ninja.rs                # Ninja generation, LTO/ar, quoting/escaping, compdb sync
-src/main.rs                 # mod declarations, main/run orchestration, unit tests
+src/main.rs                 # mod declarations, main/run orchestration
 tests/clean.rs              # 8 integration tests for jekt clean
 tests/export_pc.rs          # 4 integration tests for unified export-pc defaults
 tests/install.rs            # 8 integration tests for jekt install
@@ -40,7 +40,8 @@ spec/manifest.md            # Jekt.toml schema reference
 spec/build-pipeline.md      # build/scanner/Qt/regeneration behavior
 ```
 
-- **Tests:** 37 unit tests (`26` in `src/main.rs`, `6` in `src/pkg_edit.rs`, `5` in `src/lockfile.rs`) + 57 integration tests (`8` in `tests/clean.rs`, `4` in `tests/export_pc.rs`, `8` in `tests/install.rs`, `6` in `tests/items_7_9.rs`, `6` in `tests/lockfile.rs`, `6` in `tests/pkg_edit.rs`, `5` in `tests/pkg_query.rs`, `7` in `tests/section5_items.rs`, `7` in `tests/uninstall.rs`).
+- **Tests:** 37 unit tests (`2` in `src/clean.rs`, `3` in `src/install.rs`, `2` in `src/manifest.rs`, `6` in `src/ninja.rs`, `7` in `src/pkgconf.rs`, `6` in `src/scanner.rs`, `6` in `src/pkg_edit.rs`, `5` in `src/lockfile.rs`; `src/main.rs`, `src/cli.rs`, and `src/scaffold.rs` have none) + 57 integration tests (`8` in `tests/clean.rs`, `4` in `tests/export_pc.rs`, `8` in `tests/install.rs`, `6` in `tests/items_7_9.rs`, `6` in `tests/lockfile.rs`, `6` in `tests/pkg_edit.rs`, `5` in `tests/pkg_query.rs`, `7` in `tests/section5_items.rs`, `7` in `tests/uninstall.rs`).
+- **Unit test listing:** `jekt` is a binary-only crate, so `cargo test --bin jekt -- --list` lists unit tests (`cargo test --lib` reports no library target).
 - **Crates:** `clap` (4.5, `derive`), `serde` (1.0, `derive`), `toml` (0.8), `toml_edit` (0.25), `walkdir` (2.5). `toml_edit` is used only for comment-preserving `Jekt.toml` edits in `pkg-add` / `pkg-remove`.
 - **Lockfile hygiene:** `Cargo.lock` is tracked for reproducible builds of this binary crate.
 - **Runtime prerequisites:** `ninja`, `pkgconf` (or pass `--pkgconf pkg-config`), `gcc`/`g++` (or `clang`/`clang++`), `ar`; Qt5/Qt6 `moc`/`uic`/`rcc` for Qt projects.
@@ -92,7 +93,7 @@ spec/build-pipeline.md      # build/scanner/Qt/regeneration behavior
 - Inline Qt `.moc` detection covers C++ sources under `src/` with an exact `#include "<stem>.moc"` only. `examples/`, `tests/`, and header-generated `#include "moc_<stem>.cpp"` patterns are out of scope.
 - `jekt install`/`jekt uninstall` use plan-based uninstall without an install manifest, so removed headers or renamed binaries from earlier installs are not tracked; no recursive workspace install and no `rpath` rewriting/`ldconfig`.
 - Stage 1 `Jekt.lock` is implemented (`--locked` / `--update-lock`, deterministic renderer/parser, workspace and pkgconf entries, incremental `pkg-add`/`pkg-remove` sync). Unqueryable `pkgconf` dependencies are warned about and skipped during collection; removals still surface as drift against an existing lockfile.
-- Optional future work: Stage 2 `Jekt.lock` (`.pc` SHA-256 hashes and transitive locking); redistributing unit tests out of `src/main.rs`; broader Qt inline `.moc` patterns; C++20 modules (`dyndep`); Windows/MSVC adapter.
+- Optional future work: Stage 2 `Jekt.lock` (`.pc` SHA-256 hashes and transitive locking); broader Qt inline `.moc` patterns; C++20 modules (`dyndep`); Windows/MSVC adapter.
 - Clippy: `cargo clippy --all-targets -- -D warnings` must pass with zero warnings.
 
 ## 6. Verification Commands
