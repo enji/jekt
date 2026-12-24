@@ -1,0 +1,10 @@
+tab_spaces = 2
+format_strings = false
+reorder_imports = true
+edition = "2024"
+newline_style = "Unix"
+imports_granularity = "Module"
+group_imports = "StdExternalCrate"
+max_width = 128
+chain_width = 100
+single_line_if_else_max_width = 100
