@@ -808,14 +808,78 @@ fn contains_qt_macro(path: &Path) -> bool {
   })
 }
 
+fn normalize_glob_path(raw: &str) -> String {
+  let sep = raw.replace('\\', "/");
+  let mut parts = Vec::new();
+  for part in sep.split('/') {
+    if part.is_empty() || part == "." {
+      continue;
+    }
+    parts.push(part);
+  }
+  parts.join("/")
+}
+
+fn glob_match(pattern: &str, path: &str) -> bool {
+  fn matches(pat: &[char], text: &[char], i: usize, j: usize, memo: &mut [Vec<Option<bool>>]) -> bool {
+    if let Some(result) = memo[i][j] {
+      return result;
+    }
+    let result = if i == pat.len() {
+      j == text.len()
+    } else if pat[i] == '*' && i + 1 < pat.len() && pat[i + 1] == '*' {
+      if i + 2 < pat.len() && pat[i + 2] == '/' {
+        let mut matched = matches(pat, text, i + 3, j, memo);
+        if !matched && let Some(slash) = text[j..].iter().position(|&ch| ch == '/') {
+          matched = matches(pat, text, i, j + slash + 1, memo);
+        }
+        matched
+      } else {
+        matches(pat, text, i + 2, j, memo) || (j < text.len() && matches(pat, text, i, j + 1, memo))
+      }
+    } else if pat[i] == '*' {
+      matches(pat, text, i + 1, j, memo) || (j < text.len() && text[j] != '/' && matches(pat, text, i, j + 1, memo))
+    } else if pat[i] == '?' {
+      j < text.len() && text[j] != '/' && matches(pat, text, i + 1, j + 1, memo)
+    } else {
+      j < text.len() && text[j] == pat[i] && matches(pat, text, i + 1, j + 1, memo)
+    };
+    memo[i][j] = Some(result);
+    result
+  }
+
+  let pat: Vec<char> = pattern.chars().collect();
+  let text: Vec<char> = path.chars().collect();
+  let mut memo = vec![vec![None; text.len() + 1]; pat.len() + 1];
+  matches(&pat, &text, 0, 0, &mut memo)
+}
+
+fn matches_dir_prefix(pattern: &str, path: &str) -> bool {
+  if glob_match(pattern, path) {
+    return true;
+  }
+  path.match_indices('/').any(|(idx, _)| glob_match(pattern, &path[..idx]))
+}
+
 fn is_path_excluded(project_dir: &Path, path: &Path, excludes: &[String]) -> bool {
   if excludes.is_empty() {
     return false;
   }
-  let rel = path.strip_prefix(project_dir).unwrap_or(path).to_string_lossy();
+  let Ok(rel) = path.strip_prefix(project_dir) else {
+    return false;
+  };
+  let rel = normalize_glob_path(&rel.to_string_lossy());
+  if rel.is_empty() {
+    return false;
+  }
   excludes.iter().any(|pat| {
-    let trimmed = pat.trim_end_matches('/');
-    !trimmed.is_empty() && (rel.starts_with(trimmed) || rel.contains(trimmed))
+    let pat = pat.replace('\\', "/");
+    let dir_prefix = pat.ends_with('/');
+    let normalized = normalize_glob_path(&pat);
+    if normalized.is_empty() || normalized == "." {
+      return false;
+    }
+    if dir_prefix { matches_dir_prefix(&normalized, &rel) } else { glob_match(&normalized, &rel) }
   })
 }
 
