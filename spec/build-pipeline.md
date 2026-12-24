@@ -1,6 +1,6 @@
 # Jekt Build Pipeline
 
-This document describes the behavior implemented by `src/main.rs` for source discovery, exclusions, compilation/linking, flags, LTO, `pkgconf`, Qt, fingerprinting, regeneration, `compile_commands.json`, and target resolution. See [Manifest reference](manifest.md) for `Jekt.toml` fields and defaults.
+This document describes the behavior implemented across the `src/` modules for source discovery, exclusions, compilation/linking, flags, LTO, `pkgconf`, Qt, fingerprinting, regeneration, `compile_commands.json`, and target resolution. See [Manifest reference](manifest.md) for `Jekt.toml` fields and defaults.
 
 ## Directory conventions and extensions
 

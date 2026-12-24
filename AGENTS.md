@@ -14,7 +14,13 @@ Guidelines for AI coding agents working on **Jekt**, a Cargo-like C++ and C buil
 
 ```text
 Cargo.toml                  # package "jekt" v0.1.0, edition = "2024"
-src/main.rs                 # single-file implementation + #[cfg(test)] unit tests
+src/cli.rs                  # clap derive CLI types + ResolvedBuildConfig
+src/manifest.rs             # Jekt.toml schema, manifest loading, deps, version translation
+src/scaffold.rs             # new/init templates and sanitize_ident
+src/scanner.rs              # extensions, glob excludes, scanning, targets, Qt/.moc detection, fingerprint
+src/pkgconf.rs              # pkgconf resolution, shell tokenizer, PATH/tool lookup, .pc writer
+src/ninja.rs                # Ninja generation, LTO/ar, quoting/escaping, compdb sync
+src/main.rs                 # mod declarations, main/run orchestration, unit tests
 tests/section5_items.rs     # 6 integration tests for items 1-6
 tests/items_7_9.rs          # 6 integration tests for items 7-9
 AGENTS.md                   # agent guidelines
@@ -35,9 +41,9 @@ spec/build-pipeline.md      # build/scanner/Qt/regeneration behavior
   - Avoid `ref` / `ref mut` patterns; use match ergonomics (`if let Some(project) = &generated`, `.as_ref()`).
   - Avoid `unsafe { std::env::set_var(...) }`; integration tests pass `Command::env("PATH", ...)` instead.
   - Use `snake_case` functions/variables, `PascalCase` types, `UPPER_SNAKE_CASE` constants.
-  - Current error type across `src/main.rs` is `Result<T, String>`; match this style rather than introducing `anyhow` unrequested.
+  - Current error type across the modules is `Result<T, String>`; match this style rather than introducing `anyhow` unrequested.
 - **Scaffolded C/C++ style:** C++ defaults to `c++23` with `.cc` / `.hh`; C defaults to `c17` with `.c` / `.h` and `extern "C"` guards.
-- **Keep diffs minimal and focused.** Keep `src/main.rs` as a single file and do not add crate dependencies unless the task calls for it.
+- **Keep diffs minimal and focused.** Keep changes within the existing module boundaries (`cli`, `manifest`, `scaffold`, `scanner`, `pkgconf`, `ninja`, `main`) and do not add crate dependencies unless the task calls for it.
 - **Tests:** Use unique temp directories with `Drop` cleanup; skip external-tool-dependent checks cleanly with an explicit printed reason.
 
 ## 4. Implemented Architecture & Key Mechanics
@@ -58,14 +64,15 @@ spec/build-pipeline.md      # build/scanner/Qt/regeneration behavior
 - Section 5 items 1–10 from the previous baseline are resolved: LTO/`ar` handling, `$ORIGIN` escaping, `regenerate_ninja` forwarding, cache-hit target fallbacks, workspace cycle/diamond handling, flag tokenization/quoting and glob excludes, inline Qt `.moc` support, pure-Rust Qt tool lookup, and automated unit/integration tests.
 - Inline Qt `.moc` detection covers C++ sources under `src/` with an exact `#include "<stem>.moc"` only. `examples/`, `tests/`, and header-generated `#include "moc_<stem>.cpp"` patterns are out of scope.
 - The live Clang `-flto=thin` + `llvm-ar` path is implemented and unit-tested at the flag-selection level, but is not exercised by the current GCC-focused smoke/integration tests. Clang binaries (`clang`, `clang++`, `llvm-ar`) are present locally, so live validation remains optional.
-- Optional future work: `jekt clean`, `jekt install`, `jekt add`/`remove`, `Jekt.lock`, C++20 modules (`dyndep`), Windows/MSVC adapter layer, and modularizing `src/main.rs`.
-- Baseline: `cargo clippy --all-targets` reports 9 existing `collapsible_if` warnings in `src/main.rs`; do not treat them as regressions.
+- Optional future work: `jekt clean`, `jekt install`, `jekt add`/`remove`, `Jekt.lock`, C++20 modules (`dyndep`), and Windows/MSVC adapter layer.
+- Baseline: `cargo clippy --all-targets` reports 9 existing `collapsible_if` warnings across `src/ninja.rs`, `src/pkgconf.rs`, and `src/scanner.rs`; do not treat them as regressions.
 
 ## 6. Verification Commands
 
 Run these after modifying Jekt:
 
 ```bash
+cargo fmt --check
 cargo test
 cargo check
 cargo clippy --all-targets
