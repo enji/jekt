@@ -183,7 +183,7 @@ export LD_LIBRARY_PATH="$HOME/.jekt/lib"  # shared libraries
 cargo test
 ```
 
-The repository contains 50 unit tests and 72 integration tests (`8` in `tests/clean.rs`, `4` in `tests/export_pc.rs`, `8` in `tests/install.rs`, `6` in `tests/items_7_9.rs`, `10` in `tests/lockfile.rs`, `6` in `tests/pkg_edit.rs`, `5` in `tests/pkg_query.rs`, `11` in `tests/qt_inline_moc.rs`, `7` in `tests/section5_items.rs`, `7` in `tests/uninstall.rs`).
+The repository contains 51 unit tests and 73 integration tests (`8` in `tests/clean.rs`, `4` in `tests/export_pc.rs`, `8` in `tests/install.rs`, `6` in `tests/items_7_9.rs`, `10` in `tests/lockfile.rs`, `6` in `tests/pkg_edit.rs`, `5` in `tests/pkg_query.rs`, `12` in `tests/qt_inline_moc.rs`, `7` in `tests/section5_items.rs`, `7` in `tests/uninstall.rs`).
 
 - Integration tests create isolated temporary directories and clean them with `Drop` guards.
 - Checks that depend on external tools (`gcc`/`g++`, `ninja`, `readelf`, `pkgconf`, Qt tools) print an explicit `SKIP` reason instead of passing silently.
@@ -191,6 +191,7 @@ The repository contains 50 unit tests and 72 integration tests (`8` in `tests/cl
 
 ## Documentation
 
+- [ユーザードキュメント](docs/SUMMARY.md) — 日本語の mdBook 対応マニュアル（`docs/SUMMARY.md` から参照）。
 - [Manifest reference](spec/manifest.md) — complete `Jekt.toml` schema, defaults, dependencies, features, and profiles.
 - [Build pipeline](spec/build-pipeline.md) — source discovery, excludes, compilation/linking, flag quoting, LTO/`ar`, `pkgconf`, Qt MOC/UIC/RCC, fingerprinting, regeneration, and `compile_commands.json`.
 - [AGENTS.md](AGENTS.md) — repository layout, coding conventions, and agent verification commands.
