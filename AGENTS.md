@@ -69,7 +69,7 @@ spec/build-pipeline.md      # build/scanner/Qt/regeneration behavior
 - Inline Qt `.moc` detection covers C++ sources under `src/` with an exact `#include "<stem>.moc"` only. `examples/`, `tests/`, and header-generated `#include "moc_<stem>.cpp"` patterns are out of scope.
 - `jekt install` scope is intentionally minimal: no uninstall or manifest tracking, no recursive workspace install, and no `rpath` rewriting/`ldconfig`.
 - Optional future work: `jekt clean`, `jekt add`/`remove`, `Jekt.lock`, C++20 modules (`dyndep`), and Windows/MSVC adapter layer.
-- Baseline: `cargo clippy --all-targets` reports 9 existing `collapsible_if` warnings across `src/ninja.rs`, `src/pkgconf.rs`, and `src/scanner.rs`; do not treat them as regressions.
+- Clippy: `cargo clippy --all-targets -- -D warnings` must pass with zero warnings.
 
 ## 6. Verification Commands
 
@@ -79,7 +79,7 @@ Run these after modifying Jekt:
 cargo fmt --check
 cargo test
 cargo check
-cargo clippy --all-targets
+cargo clippy --all-targets -- -D warnings
 cargo build
 ```
 
