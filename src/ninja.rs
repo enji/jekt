@@ -59,6 +59,14 @@ pub(crate) fn format_compile_deps(implicit_deps: &[PathBuf], order_dep: &str) ->
   result
 }
 
+fn append_ninja_chunk(ninja: &mut Vec<String>, chunk: &str) {
+  if chunk.is_empty() {
+    return;
+  }
+  let trimmed = chunk.strip_suffix('\n').unwrap_or(chunk);
+  ninja.extend(trimmed.split('\n').map(str::to_string));
+}
+
 pub(crate) fn compiler_is_clang(bin: &str) -> bool {
   let Ok(output) = Command::new(bin).arg("--version").output() else {
     return false;
@@ -307,18 +315,6 @@ pub(crate) fn generate_project_inner(
   let bin_entry_set: HashSet<PathBuf> =
     bin_cfgs.iter().filter_map(|b| fs::canonicalize(project_dir.join(&b.path)).ok()).collect();
 
-  let header_moc_plan = crate::qt::plan_header_moc_inlines(
-    &project_dir,
-    &files.moc_headers,
-    &files.moc_header_includes,
-    &bin_entry_set,
-    &files.example_sources,
-    &files.test_sources,
-  )?;
-  for warning in &header_moc_plan.warnings {
-    eprintln!("{warning}");
-  }
-
   let lib_output: Option<PathBuf> = match lib_kind {
     "static" => Some(target_dir.join(format!("lib{lib_base_name}.a"))),
     "shared" => Some(target_dir.join(format!("lib{lib_base_name}.so"))),
@@ -561,29 +557,17 @@ pub(crate) fn generate_project_inner(
 
   if let Some(ref qt) = qt_tools {
     let prefix = pkg_name.replace('-', "_");
-    ninja.push(format!("rule qt_moc_{prefix}"));
-    ninja.push(format!(
-      "  command = {} $defines $includes $in -o $out",
-      escape_ninja(&qt.moc.display().to_string())
-    ));
-    ninja.push("  description = MOC $out".to_string());
-    ninja.push(String::new());
-
-    ninja.push(format!("rule qt_uic_{prefix}"));
-    ninja.push(format!(
-      "  command = {} $in -o $out",
-      escape_ninja(&qt.uic.display().to_string())
-    ));
-    ninja.push("  description = UIC $out".to_string());
-    ninja.push(String::new());
-
-    ninja.push(format!("rule qt_rcc_{prefix}"));
-    ninja.push(format!(
-      "  command = {} $in -o $out",
-      escape_ninja(&qt.rcc.display().to_string())
-    ));
-    ninja.push("  description = RCC $out".to_string());
-    ninja.push(String::new());
+    let mut qt_rules = String::new();
+    crate::ninja_qt::emit_qt_rules(
+      &mut qt_rules,
+      &crate::ninja_qt::QtRuleSpec {
+        prefix: &prefix,
+        moc: qt.moc.as_path(),
+        uic: qt.uic.as_path(),
+        rcc: qt.rcc.as_path(),
+      },
+    );
+    append_ninja_chunk(&mut ninja, &qt_rules);
   }
 
   for sub in &subninja_files {
@@ -601,116 +585,24 @@ pub(crate) fn generate_project_inner(
   ninja.push(String::new());
 
   let prefix = pkg_name.replace('-', "_");
-  let mut generated_ui_headers: Vec<PathBuf> = Vec::new();
-  let mut extra_qt_objs: Vec<PathBuf> = Vec::new();
-  let mut inline_moc_info: BTreeMap<PathBuf, (Vec<PathBuf>, PathBuf)> = BTreeMap::new();
-
-  // Qt code generation steps (UIC / MOC / RCC)
-  if qt_tools.is_some() {
-    for ui in &files.ui_files {
-      let stem = ui.file_stem().and_then(|s| s.to_str()).unwrap_or("form");
-      let out_h = qt_ui_out_dir.join(format!("ui_{stem}.h"));
-      ninja.push(format!(
-        "build {}: qt_uic_{prefix} {}",
-        escape_ninja(&out_h.display().to_string()),
-        escape_ninja(&ui.display().to_string())
-      ));
-      generated_ui_headers.push(out_h);
-    }
-
-    let ui_order_dep = if generated_ui_headers.is_empty() {
-      String::new()
-    } else {
-      let list: Vec<String> = generated_ui_headers.iter().map(|p| escape_ninja(&p.display().to_string())).collect();
-      format!(" || {}", list.join(" "))
-    };
-
-    for hdr in &files.moc_headers {
-      if header_moc_plan.suppressed_headers.contains(hdr) {
-        continue;
-      }
-      let rel = hdr.strip_prefix(&project_dir).unwrap_or(hdr);
-      let flat_id = rel.with_extension("").display().to_string().replace(['/', '\\', '-'], "_");
-      let moc_cc = qt_gen_dir.join("moc").join(format!("moc_{flat_id}.cc"));
-      let moc_obj = obj_dir.join("qt_moc").join(format!("moc_{flat_id}.o"));
-
-      ninja.push(format!(
-        "build {}: qt_moc_{prefix} {}",
-        escape_ninja(&moc_cc.display().to_string()),
-        escape_ninja(&hdr.display().to_string())
-      ));
-      ninja.push(format!(
-        "build {}: cxx_compile {}{ui_order_dep}",
-        escape_ninja(&moc_obj.display().to_string()),
-        escape_ninja(&moc_cc.display().to_string())
-      ));
-      extra_qt_objs.push(moc_obj);
-    }
-
-    for (src, included) in &files.moc_inline {
-      let rel = src.strip_prefix(&project_dir).unwrap_or(src);
-      let flat_id = rel.with_extension("").display().to_string().replace(['/', '\\', '-'], "_");
-      let moc_dir = qt_gen_dir.join("moc_inline").join(&flat_id);
-      let moc_out = moc_dir.join(included.as_str());
-      ninja.push(format!(
-        "build {}: qt_moc_{prefix} {}",
-        escape_ninja(&moc_out.display().to_string()),
-        escape_ninja(&src.display().to_string())
-      ));
-      let key = fs::canonicalize(src).unwrap_or_else(|_| src.clone());
-      let entry = inline_moc_info.entry(key).or_insert_with(|| (Vec::new(), moc_dir.clone()));
-      entry.0.push(moc_out);
-    }
-
-    for assignment in &header_moc_plan.assignments {
-      let rel = assignment.source.strip_prefix(&project_dir).unwrap_or(&assignment.source);
-      let flat_id = rel.with_extension("").display().to_string().replace(['/', '\\', '-'], "_");
-      let moc_dir = qt_gen_dir.join("moc_inline").join(&flat_id);
-      let moc_out = moc_dir.join(&assignment.include);
-      ninja.push(format!(
-        "build {}: qt_moc_{prefix} {}",
-        escape_ninja(&moc_out.display().to_string()),
-        escape_ninja(&assignment.header.display().to_string())
-      ));
-      let key = fs::canonicalize(&assignment.source).unwrap_or_else(|_| assignment.source.clone());
-      let entry = inline_moc_info.entry(key).or_insert_with(|| (Vec::new(), moc_dir.clone()));
-      entry.0.push(moc_out);
-    }
-
-    for qrc in &files.qrc_files {
-      let rel = qrc.strip_prefix(&project_dir).unwrap_or(qrc);
-      let flat_id = rel.with_extension("").display().to_string().replace(['/', '\\', '-'], "_");
-      let qrc_cc = qt_gen_dir.join("rcc").join(format!("qrc_{flat_id}.cc"));
-      let qrc_obj = obj_dir.join("qt_rcc").join(format!("qrc_{flat_id}.o"));
-
-      ninja.push(format!(
-        "build {}: qt_rcc_{prefix} {}",
-        escape_ninja(&qrc_cc.display().to_string()),
-        escape_ninja(&qrc.display().to_string())
-      ));
-      ninja.push(format!(
-        "build {}: cxx_compile {}{ui_order_dep}",
-        escape_ninja(&qrc_obj.display().to_string()),
-        escape_ninja(&qrc_cc.display().to_string())
-      ));
-      extra_qt_objs.push(qrc_obj);
-    }
-
-    if !files.ui_files.is_empty()
-      || !files.moc_headers.is_empty()
-      || !files.moc_inline.is_empty()
-      || !files.qrc_files.is_empty()
-    {
-      ninja.push(String::new());
-    }
-  }
-
-  let ui_order_dep = if generated_ui_headers.is_empty() {
-    String::new()
-  } else {
-    let list: Vec<String> = generated_ui_headers.iter().map(|p| escape_ninja(&p.display().to_string())).collect();
-    format!(" || {}", list.join(" "))
-  };
+  let mut qt_edges = String::new();
+  let qt_artifacts = crate::ninja_qt::emit_qt_edges(
+    &mut qt_edges,
+    &crate::ninja_qt::QtEdgeInput {
+      prefix: &prefix,
+      project_dir: &project_dir,
+      qt_gen_dir: &qt_gen_dir,
+      qt_ui_out_dir: &qt_ui_out_dir,
+      obj_dir: &obj_dir,
+      qt_tools: qt_tools.as_ref(),
+      files: &files,
+      bin_entry_set: &bin_entry_set,
+    },
+  )?;
+  append_ninja_chunk(&mut ninja, &qt_edges);
+  let ui_order_dep = qt_artifacts.ui_order_dep;
+  let extra_qt_objs = qt_artifacts.extra_qt_objs;
+  let inline_moc_info = qt_artifacts.inline_moc_info;
 
   // Compile all non-bin source files under src/ once (C or C++ per file extension)
   let mut shared_src_objs = Vec::new();

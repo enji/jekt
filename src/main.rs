@@ -4,6 +4,7 @@ mod install;
 mod lockfile;
 mod manifest;
 mod ninja;
+mod ninja_qt;
 mod pkg_edit;
 mod pkgconf;
 mod qt;
