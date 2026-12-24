@@ -52,6 +52,42 @@ fn run() -> Result<(), String> {
     let root_dir = env::current_dir().map_err(|e| e.to_string())?;
     return crate::install::uninstall_project(&root_dir, args);
   }
+  if let Commands::PkgList(args) = &cli.command {
+    let root_dir = env::current_dir().map_err(|e| e.to_string())?;
+    let bin = crate::pkgconf::resolve_pkgconf_bin(args.pkgconf.as_deref(), &root_dir);
+    let items = crate::pkgconf::list_packages(&bin, &args.with_path)?;
+    let formatted = crate::pkgconf::format_pkg_list(&items, args.names_only);
+    if !formatted.is_empty() {
+      println!("{formatted}");
+    }
+    return Ok(());
+  }
+  if let Commands::PkgSearch(args) = &cli.command {
+    if args.query.trim().is_empty() {
+      return Err("Package search query cannot be empty".to_string());
+    }
+    let root_dir = env::current_dir().map_err(|e| e.to_string())?;
+    let bin = crate::pkgconf::resolve_pkgconf_bin(args.pkgconf.as_deref(), &root_dir);
+    let items = crate::pkgconf::list_packages(&bin, &args.with_path)?;
+    let filtered: Vec<crate::pkgconf::PkgSummary> =
+      crate::pkgconf::filter_packages(&items, &args.query).into_iter().cloned().collect();
+    if filtered.is_empty() {
+      eprintln!("No packages matching '{}'", args.query);
+      return Ok(());
+    }
+    let formatted = crate::pkgconf::format_pkg_list(&filtered, args.names_only);
+    if !formatted.is_empty() {
+      println!("{formatted}");
+    }
+    return Ok(());
+  }
+  if let Commands::PkgInfo(args) = &cli.command {
+    let root_dir = env::current_dir().map_err(|e| e.to_string())?;
+    let bin = crate::pkgconf::resolve_pkgconf_bin(args.pkgconf.as_deref(), &root_dir);
+    let info = crate::pkgconf::query_pkg_info(&bin, &args.with_path, &args.name, args.is_static)?;
+    println!("{}", crate::pkgconf::format_pkg_info(&info));
+    return Ok(());
+  }
 
   let (common_opts, mode, install_args) = match &cli.command {
     Commands::New(new_args) => return scaffold_new_project(new_args),
@@ -63,6 +99,7 @@ fn run() -> Result<(), String> {
     Commands::Install(i) => (&i.common, "install", Some(i)),
     Commands::Clean(_) => unreachable!(),
     Commands::Uninstall(_) => unreachable!(),
+    Commands::PkgList(_) | Commands::PkgSearch(_) | Commands::PkgInfo(_) => unreachable!(),
   };
 
   let cfg = if mode == "install" {
@@ -872,5 +909,93 @@ mod tests {
       Path::new("target/release/compile_commands.json"),
       Path::new("/proj/target")
     ));
+  }
+
+  #[test]
+  fn pkg_parse_list_all_deduplicates_and_sorts() {
+    let items = parse_list_all("zeta Zeta package\n\nbeta  Beta first\nalpha\nbeta Beta second\nalpha Alpha later\n");
+    assert_eq!(
+      items,
+      vec![
+        PkgSummary {
+          name: "alpha".to_string(),
+          description: "Alpha later".to_string()
+        },
+        PkgSummary {
+          name: "beta".to_string(),
+          description: "Beta first".to_string()
+        },
+        PkgSummary {
+          name: "zeta".to_string(),
+          description: "Zeta package".to_string()
+        },
+      ]
+    );
+  }
+
+  #[test]
+  fn pkg_filter_packages_matches_name_and_description() {
+    let items = parse_list_all("alpha Alpha compression\nbeta Beta network\n");
+    let by_name: Vec<&str> = filter_packages(&items, "ALPHA").iter().map(|item| item.name.as_str()).collect();
+    assert_eq!(by_name, vec!["alpha"]);
+    let by_desc: Vec<&str> = filter_packages(&items, "NETWORK").iter().map(|item| item.name.as_str()).collect();
+    assert_eq!(by_desc, vec!["beta"]);
+    assert!(filter_packages(&items, "missing").is_empty());
+  }
+
+  #[test]
+  fn pkg_parse_requires_list_keeps_constraints() {
+    assert_eq!(
+      parse_requires_list("zlib >= 1.2\n\n foo = 2 \nbar < 3\r\n"),
+      vec!["zlib >= 1.2", "foo = 2", "bar < 3"]
+    );
+  }
+
+  #[test]
+  fn pkg_format_info_and_list() {
+    let info = PkgInfo {
+      name: "demo".to_string(),
+      version: "1.2.3".to_string(),
+      description: "Demo package".to_string(),
+      pc_path: Some("/tmp/demo.pc".to_string()),
+      cflags: "-I/inc".to_string(),
+      libs: "-L/lib -ldemo".to_string(),
+      requires: vec!["zlib >= 1.2".to_string()],
+      requires_private: Vec::new(),
+    };
+    assert_eq!(
+      format_pkg_info(&info),
+      "Name: demo\nVersion: 1.2.3\nDescription: Demo package\nPath: /tmp/demo.pc\nCflags: -I/inc\nLibs: -L/lib -ldemo\nRequires: zlib >= 1.2\nRequires.private: (none)"
+    );
+    let empty = PkgInfo {
+      name: "empty".to_string(),
+      version: "1.0".to_string(),
+      description: String::new(),
+      pc_path: None,
+      cflags: String::new(),
+      libs: String::new(),
+      requires: Vec::new(),
+      requires_private: Vec::new(),
+    };
+    assert_eq!(
+      format_pkg_info(&empty),
+      "Name: empty\nVersion: 1.0\nCflags: (none)\nLibs: (none)\nRequires: (none)\nRequires.private: (none)"
+    );
+    let list = vec![
+      PkgSummary {
+        name: "a".to_string(),
+        description: "short".to_string(),
+      },
+      PkgSummary {
+        name: "long".to_string(),
+        description: "Long".to_string(),
+      },
+      PkgSummary {
+        name: "bare".to_string(),
+        description: String::new(),
+      },
+    ];
+    assert_eq!(format_pkg_list(&list, false), "a     short\nlong  Long\nbare");
+    assert_eq!(format_pkg_list(&list, true), "a\nlong\nbare");
   }
 }

@@ -4,6 +4,204 @@ use std::{env, fs};
 
 use crate::manifest::{DepSpec, translate_version_req};
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PkgSummary {
+  pub(crate) name: String,
+  pub(crate) description: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PkgInfo {
+  pub(crate) name: String,
+  pub(crate) version: String,
+  pub(crate) description: String,
+  pub(crate) pc_path: Option<String>,
+  pub(crate) cflags: String,
+  pub(crate) libs: String,
+  pub(crate) requires: Vec<String>,
+  pub(crate) requires_private: Vec<String>,
+}
+
+pub(crate) fn resolve_pkgconf_bin(explicit: Option<&str>, cwd: &Path) -> String {
+  if let Some(bin) = explicit.filter(|bin| !bin.is_empty()) {
+    return bin.to_string();
+  }
+  let manifest = cwd.join("Jekt.toml");
+  if let Ok(raw) = fs::read_to_string(&manifest)
+    && let Ok(value) = toml::from_str::<toml::Value>(&raw)
+    && let Some(bin) = value.get("toolchain").and_then(|toolchain| toolchain.get("pkgconf")).and_then(|v| v.as_str())
+    && !bin.is_empty()
+  {
+    return bin.to_string();
+  }
+  "pkgconf".to_string()
+}
+
+fn pkgconf_command(bin: &str, with_paths: &[PathBuf]) -> Result<Command, String> {
+  let mut dirs: Vec<PathBuf> = with_paths.iter().filter(|path| !path.as_os_str().is_empty()).cloned().collect();
+  if let Some(existing) = env::var_os("PKG_CONFIG_PATH") {
+    dirs.extend(env::split_paths(&existing).filter(|path| !path.as_os_str().is_empty()));
+  }
+  let mut command = Command::new(bin);
+  if !dirs.is_empty() {
+    let value = env::join_paths(dirs).map_err(|e| format!("Invalid PKG_CONFIG_PATH entry: {e}"))?;
+    command.env("PKG_CONFIG_PATH", value);
+  }
+  Ok(command)
+}
+
+fn run_pkgconf(bin: &str, with_paths: &[PathBuf], args: &[&str], context: &str) -> Result<std::process::Output, String> {
+  let output = pkgconf_command(bin, with_paths)?
+    .args(args)
+    .output()
+    .map_err(|e| format!("Failed to execute '{bin}': {e}"))?;
+  if !output.status.success() {
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    return Err(format!("{context}: {stderr}"));
+  }
+  Ok(output)
+}
+
+pub(crate) fn parse_list_all(stdout: &str) -> Vec<PkgSummary> {
+  let mut by_name: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+  for line in stdout.lines() {
+    let line = line.trim();
+    if line.is_empty() {
+      continue;
+    }
+    let mut parts = line.splitn(2, |ch: char| ch.is_ascii_whitespace());
+    let name = parts.next().unwrap_or("").trim();
+    if name.is_empty() {
+      continue;
+    }
+    let description = parts.next().unwrap_or("").trim();
+    by_name
+      .entry(name.to_string())
+      .and_modify(|existing| {
+        if existing.is_empty() && !description.is_empty() {
+          *existing = description.to_string();
+        }
+      })
+      .or_insert_with(|| description.to_string());
+  }
+  by_name.into_iter().map(|(name, description)| PkgSummary { name, description }).collect()
+}
+
+pub(crate) fn filter_packages<'a>(items: &'a [PkgSummary], query: &str) -> Vec<&'a PkgSummary> {
+  let query = query.to_lowercase();
+  items
+    .iter()
+    .filter(|item| item.name.to_lowercase().contains(&query) || item.description.to_lowercase().contains(&query))
+    .collect()
+}
+
+pub(crate) fn parse_requires_list(stdout: &str) -> Vec<String> {
+  stdout.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_string).collect()
+}
+
+pub(crate) fn format_pkg_list(items: &[PkgSummary], names_only: bool) -> String {
+  if names_only {
+    return items.iter().map(|item| item.name.as_str()).collect::<Vec<_>>().join("\n");
+  }
+  let width = items.iter().map(|item| item.name.chars().count()).max().unwrap_or(0);
+  items
+    .iter()
+    .map(|item| {
+      if item.description.is_empty() {
+        item.name.clone()
+      } else {
+        format!("{:<width$}  {}", item.name, item.description)
+      }
+    })
+    .collect::<Vec<_>>()
+    .join("\n")
+}
+
+pub(crate) fn format_pkg_info(info: &PkgInfo) -> String {
+  let mut lines = vec![format!("Name: {}", info.name), format!("Version: {}", info.version)];
+  if !info.description.trim().is_empty() {
+    lines.push(format!("Description: {}", info.description.trim()));
+  }
+  if let Some(path) = info.pc_path.as_deref().map(str::trim).filter(|path| !path.is_empty()) {
+    lines.push(format!("Path: {path}"));
+  }
+  let cflags = if info.cflags.trim().is_empty() { "(none)" } else { info.cflags.trim() };
+  let libs = if info.libs.trim().is_empty() { "(none)" } else { info.libs.trim() };
+  lines.push(format!("Cflags: {cflags}"));
+  lines.push(format!("Libs: {libs}"));
+  let requires = if info.requires.is_empty() { "(none)".to_string() } else { info.requires.join(", ") };
+  let requires_private = if info.requires_private.is_empty() {
+    "(none)".to_string()
+  } else {
+    info.requires_private.join(", ")
+  };
+  lines.push(format!("Requires: {requires}"));
+  lines.push(format!("Requires.private: {requires_private}"));
+  lines.join("\n")
+}
+
+pub(crate) fn list_packages(bin: &str, with_paths: &[PathBuf]) -> Result<Vec<PkgSummary>, String> {
+  let output = run_pkgconf(bin, with_paths, &["--list-all"], "pkgconf --list-all failed")?;
+  Ok(parse_list_all(&String::from_utf8_lossy(&output.stdout)))
+}
+
+pub(crate) fn query_pkg_info(bin: &str, with_paths: &[PathBuf], name: &str, is_static: bool) -> Result<PkgInfo, String> {
+  if name.trim().is_empty() {
+    return Err("Package name cannot be empty".to_string());
+  }
+  let version = run_pkgconf(
+    bin,
+    with_paths,
+    &["--modversion", name],
+    &format!("Package '{name}' not found by pkgconf"),
+  )?;
+  let version = String::from_utf8_lossy(&version.stdout).trim().to_string();
+  let cflags = run_pkgconf(bin, with_paths, &["--cflags", name], "pkgconf --cflags failed")?;
+  let cflags = String::from_utf8_lossy(&cflags.stdout).trim().to_string();
+  let mut lib_args = vec!["--libs"];
+  if is_static {
+    lib_args.push("--static");
+  }
+  lib_args.push(name);
+  let libs = run_pkgconf(bin, with_paths, &lib_args, "pkgconf --libs failed")?;
+  let libs = String::from_utf8_lossy(&libs.stdout).trim().to_string();
+  let requires = run_pkgconf(
+    bin,
+    with_paths,
+    &["--print-requires", name],
+    "pkgconf --print-requires failed",
+  )?;
+  let requires = parse_requires_list(&String::from_utf8_lossy(&requires.stdout));
+  let requires_private = run_pkgconf(
+    bin,
+    with_paths,
+    &["--print-requires-private", name],
+    "pkgconf --print-requires-private failed",
+  )?;
+  let requires_private = parse_requires_list(&String::from_utf8_lossy(&requires_private.stdout));
+  let pc_path = pkgconf_command(bin, with_paths)?
+    .args(["--path", name])
+    .output()
+    .ok()
+    .filter(|output| output.status.success())
+    .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+    .filter(|path| !path.is_empty());
+  let description = list_packages(bin, with_paths)
+    .ok()
+    .and_then(|items| items.into_iter().find(|item| item.name == name).map(|item| item.description))
+    .unwrap_or_default();
+  Ok(PkgInfo {
+    name: name.to_string(),
+    version,
+    description,
+    pc_path,
+    cflags,
+    libs,
+    requires,
+    requires_private,
+  })
+}
+
 #[derive(Debug, Default, Clone)]
 pub(crate) struct ResolvedFlags {
   pub(crate) cflags: Vec<String>,

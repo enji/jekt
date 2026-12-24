@@ -33,6 +33,12 @@ pub(crate) enum Commands {
   Clean(CleanArgs),
   /// Remove previously installed files from an install prefix
   Uninstall(UninstallArgs),
+  /// List packages known to pkgconf
+  PkgList(PkgListArgs),
+  /// Search packages known to pkgconf
+  PkgSearch(PkgSearchArgs),
+  /// Show details for a pkgconf package
+  PkgInfo(PkgInfoArgs),
 }
 
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,6 +170,49 @@ pub(crate) struct CleanArgs {
   /// Print planned removals without deleting files
   #[arg(long)]
   pub(crate) dry_run: bool,
+}
+
+#[derive(Args, Debug, Clone)]
+pub(crate) struct PkgListArgs {
+  /// Path or name of the pkgconf executable
+  #[arg(long)]
+  pub(crate) pkgconf: Option<String>,
+  /// Additional pkgconf search path (repeatable)
+  #[arg(long = "with-path")]
+  pub(crate) with_path: Vec<PathBuf>,
+  /// Print only package names
+  #[arg(long)]
+  pub(crate) names_only: bool,
+}
+
+#[derive(Args, Debug, Clone)]
+pub(crate) struct PkgSearchArgs {
+  /// Case-insensitive name/description substring to search for
+  pub(crate) query: String,
+  /// Path or name of the pkgconf executable
+  #[arg(long)]
+  pub(crate) pkgconf: Option<String>,
+  /// Additional pkgconf search path (repeatable)
+  #[arg(long = "with-path")]
+  pub(crate) with_path: Vec<PathBuf>,
+  /// Print only package names
+  #[arg(long)]
+  pub(crate) names_only: bool,
+}
+
+#[derive(Args, Debug, Clone)]
+pub(crate) struct PkgInfoArgs {
+  /// Package name to inspect
+  pub(crate) name: String,
+  /// Path or name of the pkgconf executable
+  #[arg(long)]
+  pub(crate) pkgconf: Option<String>,
+  /// Additional pkgconf search path (repeatable)
+  #[arg(long = "with-path")]
+  pub(crate) with_path: Vec<PathBuf>,
+  /// Query static link flags
+  #[arg(long = "static")]
+  pub(crate) is_static: bool,
 }
 
 #[derive(Args, Debug, Clone)]
