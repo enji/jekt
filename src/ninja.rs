@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs};
@@ -188,39 +188,12 @@ pub(crate) fn generate_project_inner(
   fs::create_dir_all(&pc_dir).map_err(|e| e.to_string())?;
   fs::create_dir_all(&obj_dir).map_err(|e| e.to_string())?;
 
-  let mut pub_deps = parse_dep_map(manifest.dependencies.clone());
-  let mut priv_deps = parse_dep_map(manifest.private_dependencies.clone());
   let ws_deps = parse_dep_map(manifest.workspace_dependencies.clone());
   let dev_deps = parse_dep_map(manifest.dev_dependencies.clone());
 
   // Resolve feature graph
-  let features_map = manifest.features.clone().unwrap_or_default();
-  let mut queue = Vec::new();
-  if !cfg.no_default_features
-    && let Some(defs) = features_map.get("default")
-  {
-    queue.extend(defs.clone());
-  }
-  queue.extend(cfg.features.clone());
-
-  let mut active_features = BTreeSet::new();
-  while let Some(feat) = queue.first().cloned() {
-    queue.remove(0);
-    if !active_features.insert(feat.clone()) {
-      continue;
-    }
-    if let Some(items) = features_map.get(&feat) {
-      for item in items {
-        if features_map.contains_key(item) {
-          queue.push(item.clone());
-        } else if let Some(d) = pub_deps.get_mut(item) {
-          d.optional = false;
-        } else if let Some(d) = priv_deps.get_mut(item) {
-          d.optional = false;
-        }
-      }
-    }
-  }
+  let (active_features, mut pub_deps, priv_deps) =
+    crate::manifest::resolve_active_dependency_maps(&manifest, &cfg.features, cfg.no_default_features);
 
   // Auto-detect Qt configuration from [qt] or Qt5/Qt6 dependency names
   let qt_cfg = manifest.qt.clone().or_else(|| {

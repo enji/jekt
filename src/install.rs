@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -6,7 +5,7 @@ use std::path::{Component, Path, PathBuf};
 use walkdir::WalkDir;
 
 use crate::cli::{InstallArgs, ResolvedBuildConfig, UninstallArgs};
-use crate::manifest::{BinConfig, DepSpec, Manifest, effective_export_pc, load_manifest, parse_dep_map};
+use crate::manifest::{BinConfig, DepSpec, Manifest, effective_export_pc, load_manifest};
 use crate::pkgconf::write_install_pc_file;
 use crate::scanner::{ProjectFiles, is_path_excluded, resolve_bin_targets, scan_project_files};
 
@@ -120,34 +119,8 @@ pub(crate) fn plan_header_installs(project_dir: &Path, stage_prefix: &Path, excl
 }
 
 fn active_dependencies(manifest: &Manifest, cfg: &ResolvedBuildConfig) -> (Vec<DepSpec>, Vec<DepSpec>) {
-  let mut pub_deps = parse_dep_map(manifest.dependencies.clone());
-  let mut priv_deps = parse_dep_map(manifest.private_dependencies.clone());
-  let features_map = manifest.features.clone().unwrap_or_default();
-  let mut queue = Vec::new();
-  if !cfg.no_default_features
-    && let Some(defaults) = features_map.get("default")
-  {
-    queue.extend(defaults.clone());
-  }
-  queue.extend(cfg.features.clone());
-  let mut active_features = BTreeSet::new();
-  while let Some(feature) = queue.first().cloned() {
-    queue.remove(0);
-    if !active_features.insert(feature.clone()) {
-      continue;
-    }
-    if let Some(items) = features_map.get(&feature) {
-      for item in items {
-        if features_map.contains_key(item) {
-          queue.push(item.clone());
-        } else if let Some(dep) = pub_deps.get_mut(item) {
-          dep.optional = false;
-        } else if let Some(dep) = priv_deps.get_mut(item) {
-          dep.optional = false;
-        }
-      }
-    }
-  }
+  let (_active_features, pub_deps, priv_deps) =
+    crate::manifest::resolve_active_dependency_maps(manifest, &cfg.features, cfg.no_default_features);
   (
     pub_deps.into_values().filter(|dep| !dep.optional).collect(),
     priv_deps.into_values().filter(|dep| !dep.optional).collect(),

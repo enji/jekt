@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
@@ -301,6 +301,40 @@ pub(crate) fn translate_version_req(req: Option<&str>) -> Vec<String> {
     }
   }
   clauses
+}
+
+pub(crate) fn resolve_active_dependency_maps(
+  manifest: &Manifest,
+  features: &[String],
+  no_default_features: bool,
+) -> (BTreeSet<String>, BTreeMap<String, DepSpec>, BTreeMap<String, DepSpec>) {
+  let mut pub_deps = parse_dep_map(manifest.dependencies.clone());
+  let mut priv_deps = parse_dep_map(manifest.private_dependencies.clone());
+  let features_map = manifest.features.clone().unwrap_or_default();
+  let mut queue = Vec::new();
+  if !no_default_features && let Some(defaults) = features_map.get("default") {
+    queue.extend(defaults.clone());
+  }
+  queue.extend(features.to_vec());
+  let mut active_features = BTreeSet::new();
+  while let Some(feature) = queue.first().cloned() {
+    queue.remove(0);
+    if !active_features.insert(feature.clone()) {
+      continue;
+    }
+    if let Some(items) = features_map.get(&feature) {
+      for item in items {
+        if features_map.contains_key(item) {
+          queue.push(item.clone());
+        } else if let Some(dep) = pub_deps.get_mut(item) {
+          dep.optional = false;
+        } else if let Some(dep) = priv_deps.get_mut(item) {
+          dep.optional = false;
+        }
+      }
+    }
+  }
+  (active_features, pub_deps, priv_deps)
 }
 
 pub(crate) fn parse_dep_map(raw: Option<BTreeMap<String, DepValue>>) -> BTreeMap<String, DepSpec> {

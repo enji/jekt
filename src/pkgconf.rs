@@ -155,6 +155,16 @@ pub(crate) fn query_modversion(bin: &str, with_paths: &[PathBuf], name: &str) ->
   Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
+pub(crate) fn query_requires(bin: &str, with_paths: &[PathBuf], name: &str) -> Result<Vec<String>, String> {
+  let output = run_pkgconf(
+    bin,
+    with_paths,
+    &["--print-requires", name],
+    &format!("pkgconf --print-requires failed for '{name}'"),
+  )?;
+  Ok(parse_requires_list(&String::from_utf8_lossy(&output.stdout)))
+}
+
 pub(crate) fn query_pkg_info(bin: &str, with_paths: &[PathBuf], name: &str, is_static: bool) -> Result<PkgInfo, String> {
   if name.trim().is_empty() {
     return Err("Package name cannot be empty".to_string());

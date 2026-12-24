@@ -158,10 +158,22 @@ pub(crate) struct CommonBuildOpts {
   pub(crate) cxx: Option<String>,
 }
 
+#[derive(Args, Debug, Clone, Default)]
+pub(crate) struct LockArgs {
+  /// Fail if Jekt.lock is missing or out of date
+  #[arg(long, conflicts_with = "update_lock")]
+  pub(crate) locked: bool,
+  /// Refresh Jekt.lock before generating or building
+  #[arg(long, conflicts_with = "locked")]
+  pub(crate) update_lock: bool,
+}
+
 #[derive(Args, Debug, Clone)]
 pub(crate) struct CommonArgsOnly {
   #[command(flatten)]
   pub(crate) common: CommonBuildOpts,
+  #[command(flatten)]
+  pub(crate) lock: LockArgs,
 }
 
 #[derive(Args, Debug, Clone)]
@@ -307,6 +319,8 @@ pub(crate) struct InstallArgs {
 pub(crate) struct BuildArgs {
   #[command(flatten)]
   pub(crate) common: CommonBuildOpts,
+  #[command(flatten)]
+  pub(crate) lock: LockArgs,
   /// Build only the specified example target
   #[arg(long, conflicts_with = "examples")]
   pub(crate) example: Option<String>,
@@ -319,6 +333,8 @@ pub(crate) struct BuildArgs {
 pub(crate) struct RunArgs {
   #[command(flatten)]
   pub(crate) common: CommonBuildOpts,
+  #[command(flatten)]
+  pub(crate) lock: LockArgs,
   /// Name of the binary target to run
   #[arg(long, conflicts_with = "example")]
   pub(crate) bin: Option<String>,

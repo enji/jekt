@@ -1,6 +1,7 @@
 mod clean;
 mod cli;
 mod install;
+mod lockfile;
 mod manifest;
 mod ninja;
 mod pkg_edit;
@@ -123,6 +124,19 @@ fn run() -> Result<(), String> {
     && args.dry_run
   {
     return crate::install::install_project(&root_dir, &cfg, args);
+  }
+
+  if mode != "install" {
+    let (locked, update_lock) = match &cli.command {
+      Commands::Build(b) => (b.lock.locked, b.lock.update_lock),
+      Commands::Run(r) => (r.lock.locked, r.lock.update_lock),
+      Commands::Test(t) => (t.lock.locked, t.lock.update_lock),
+      Commands::Generate(g) => (g.lock.locked, g.lock.update_lock),
+      _ => (false, false),
+    };
+    let lock_mode = crate::lockfile::LockMode::from_flags(locked, update_lock)?;
+    let manifest = load_manifest(&root_dir)?;
+    crate::lockfile::sync_lockfile(&root_dir, &manifest, &cfg, lock_mode)?;
   }
 
   let target_dir = root_dir.join("target").join(&cfg.profile);

@@ -4,8 +4,12 @@ use std::path::{Component, Path, PathBuf};
 use toml_edit::{DocumentMut, InlineTable, Item, Key, Table, Value, table};
 
 use crate::cli::{PkgAddArgs, PkgRemoveArgs};
+use crate::lockfile::{
+  LOCKFILE_NAME, LockSource, LockedPackage, canonicalize_lockfile, manifest_require_names, normalize_requires, parse_lockfile,
+  render_lockfile,
+};
 use crate::manifest::{Manifest, effective_export_pc, load_manifest, translate_version_req};
-use crate::pkgconf::{query_modversion, resolve_pkgconf_bin};
+use crate::pkgconf::{query_modversion, query_requires, resolve_pkgconf_bin};
 use crate::scanner::scan_project_files;
 
 const DEP_TABLES: [&str; 4] = [
@@ -14,6 +18,65 @@ const DEP_TABLES: [&str; 4] = [
   "dev-dependencies",
   "workspace-dependencies",
 ];
+
+fn lockfile_exists(cwd: &Path) -> bool {
+  cwd.join(LOCKFILE_NAME).is_file()
+}
+
+fn load_lockfile_for_edit(cwd: &Path) -> Option<(PathBuf, crate::lockfile::Lockfile)> {
+  let path = cwd.join(LOCKFILE_NAME);
+  let raw = match fs::read_to_string(&path) {
+    Ok(raw) => raw,
+    Err(err) if err.kind() == std::io::ErrorKind::NotFound => return None,
+    Err(err) => {
+      eprintln!("warning: failed to read {LOCKFILE_NAME}; leaving it untouched: {err}");
+      return None;
+    }
+  };
+  match parse_lockfile(&raw) {
+    Ok(lockfile) => Some((path, lockfile)),
+    Err(err) => {
+      eprintln!("warning: failed to update {LOCKFILE_NAME}; leaving it untouched: {err}");
+      None
+    }
+  }
+}
+
+fn upsert_locked_package(cwd: &Path, package: LockedPackage) {
+  let Some((path, mut lockfile)) = load_lockfile_for_edit(cwd) else {
+    return;
+  };
+  if let Some(existing) = lockfile.packages.iter_mut().find(|item| item.name == package.name) {
+    *existing = package;
+  } else {
+    lockfile.packages.push(package);
+  }
+  let rendered = render_lockfile(&canonicalize_lockfile(lockfile));
+  if let Err(err) = fs::write(&path, rendered) {
+    eprintln!("warning: failed to write {LOCKFILE_NAME}: {err}");
+  }
+}
+
+fn remove_locked_packages(cwd: &Path, names: &[String]) {
+  let Some((path, mut lockfile)) = load_lockfile_for_edit(cwd) else {
+    return;
+  };
+  let before = lockfile.packages.len();
+  lockfile.packages.retain(|package| !names.iter().any(|name| name == &package.name));
+  if lockfile.packages.len() == before {
+    return;
+  }
+  let rendered = render_lockfile(&canonicalize_lockfile(lockfile));
+  if let Err(err) = fs::write(&path, rendered) {
+    eprintln!("warning: failed to write {LOCKFILE_NAME}: {err}");
+  }
+}
+
+fn note_lock_untouched_for_no_verify(cwd: &Path) {
+  if lockfile_exists(cwd) {
+    eprintln!("note: --no-verify skipped updating {LOCKFILE_NAME}");
+  }
+}
 
 pub(crate) fn parse_pkg_spec(spec: &str) -> Result<(String, Option<String>), String> {
   let (name, req) = match spec.split_once('@') {
@@ -245,6 +308,7 @@ fn load_editable_manifest(cwd: &Path) -> Result<(PathBuf, String, Manifest, Docu
 pub(crate) fn run_pkg_add(cwd: &Path, args: &PkgAddArgs) -> Result<(), String> {
   let (manifest_path, _raw, manifest, mut doc) = load_editable_manifest(cwd)?;
   let table_name = table_name_for_add(args);
+  let mut lock_package: Option<LockedPackage> = None;
 
   let (name, new_item) = if let Some(target_dir_arg) = args.path.as_deref() {
     if args.dev || args.private || args.optional {
@@ -294,6 +358,15 @@ pub(crate) fn run_pkg_add(cwd: &Path, args: &PkgAddArgs) -> Result<(), String> {
       }
     }
     let rel = relative_path_between(&cwd_canon, &target_dir);
+    if !args.no_verify {
+      lock_package = Some(LockedPackage {
+        name: pc_name.clone(),
+        source: LockSource::Workspace,
+        version: target_manifest.package.version.clone(),
+        path: Some(rel.clone()),
+        requires: manifest_require_names(&target_manifest, &[], false),
+      });
+    }
     (pc_name, workspace_item(&rel))
   } else {
     let Some(spec) = args.spec.as_deref() else {
@@ -306,6 +379,14 @@ pub(crate) fn run_pkg_add(cwd: &Path, args: &PkgAddArgs) -> Result<(), String> {
       if !args.no_verify {
         let version = query_modversion(&pkgconf_bin, &args.with_path, &name)?;
         println!("Detected {name} version: {version}");
+        let requires = normalize_requires(&query_requires(&pkgconf_bin, &args.with_path, &name)?);
+        lock_package = Some(LockedPackage {
+          name: name.clone(),
+          source: LockSource::PkgConf,
+          version,
+          path: None,
+          requires,
+        });
       }
       req
     } else if args.no_verify {
@@ -317,6 +398,14 @@ pub(crate) fn run_pkg_add(cwd: &Path, args: &PkgAddArgs) -> Result<(), String> {
       if let Some(warning) = warning {
         eprintln!("{warning}");
       }
+      let requires = normalize_requires(&query_requires(&pkgconf_bin, &args.with_path, &name)?);
+      lock_package = Some(LockedPackage {
+        name: name.clone(),
+        source: LockSource::PkgConf,
+        version,
+        path: None,
+        requires,
+      });
       req
     };
     (name, dependency_item(&version_req, args.optional))
@@ -344,6 +433,13 @@ pub(crate) fn run_pkg_add(cwd: &Path, args: &PkgAddArgs) -> Result<(), String> {
   if let Some(existing) = existing_same {
     if existing == new_repr {
       println!("Already up to date: {name} in [{table_name}]");
+      if !args.dry_run {
+        if args.no_verify {
+          note_lock_untouched_for_no_verify(cwd);
+        } else if let Some(package) = lock_package {
+          upsert_locked_package(cwd, package);
+        }
+      }
       return Ok(());
     }
     if args.dry_run {
@@ -362,7 +458,13 @@ pub(crate) fn run_pkg_add(cwd: &Path, args: &PkgAddArgs) -> Result<(), String> {
     insert_table_item(table, &name, new_item);
     println!("Added {name} to [{table_name}] = {new_repr}");
   }
-  fs::write(&manifest_path, doc.to_string()).map_err(|e| format!("Failed to write Jekt.toml: {e}"))
+  fs::write(&manifest_path, doc.to_string()).map_err(|e| format!("Failed to write Jekt.toml: {e}"))?;
+  if args.no_verify {
+    note_lock_untouched_for_no_verify(cwd);
+  } else if let Some(package) = lock_package {
+    upsert_locked_package(cwd, package);
+  }
+  Ok(())
 }
 
 pub(crate) fn run_pkg_remove(cwd: &Path, args: &PkgRemoveArgs) -> Result<(), String> {
@@ -446,6 +548,7 @@ pub(crate) fn run_pkg_remove(cwd: &Path, args: &PkgRemoveArgs) -> Result<(), Str
   }
   if changed {
     fs::write(&manifest_path, doc.to_string()).map_err(|e| format!("Failed to write Jekt.toml: {e}"))?;
+    remove_locked_packages(cwd, &args.names);
   }
   Ok(())
 }
