@@ -98,6 +98,28 @@ fn write_pc(dir: &Path, name: &str, version: &str, requires: &str) {
   );
 }
 
+fn write_fake_pkgconf(path: &Path) {
+  use std::os::unix::fs::PermissionsExt;
+
+  write_file(
+    path,
+    r#"#!/bin/sh
+case "$1" in
+  --modversion)
+    case "$2" in
+      unqueryable) echo "Package unqueryable not found" >&2; exit 1 ;;
+      *) echo "1.0.0" ;;
+    esac
+    ;;
+  *) exit 0 ;;
+esac
+"#,
+  );
+  let mut permissions = fs::metadata(path).expect("fake metadata").permissions();
+  permissions.set_mode(0o755);
+  fs::set_permissions(path, permissions).expect("chmod fake pkgconf");
+}
+
 fn lock_path(cwd: &Path) -> PathBuf {
   cwd.join("Jekt.lock")
 }
@@ -482,4 +504,196 @@ fn read_only_and_clean_commands_leave_lockfile_untouched() {
     assert_success("pkg query", &output);
     assert_eq!(lock_text(&project), original);
   }
+}
+
+#[test]
+fn update_lock_rejects_unqueryable_dependency_without_writing() {
+  if !require_pkgconf("update_lock_rejects_unqueryable_dependency_without_writing") {
+    return;
+  }
+  let tmp = TempDir::new("update-unqueryable");
+  let project = tmp.path().join("project");
+  let pc_dir = tmp.path().join("pc");
+  write_file(
+    &project.join("Jekt.toml"),
+    "[package]\nname = \"updateapp\"\nversion = \"0.1.0\"\n\n[dependencies]\nalpha = \">= 1.0\"\n",
+  );
+  write_main(&project);
+  write_pc(&pc_dir, "alpha", "1.0", "");
+
+  let output = jekt_with_paths(&project, &pc_dir).arg("generate").output().expect("initial generate");
+  assert_success("initial generate", &output);
+  let original_lock = lock_text(&project);
+  fs::remove_file(pc_dir.join("alpha.pc")).expect("remove alpha.pc");
+
+  let output = jekt_with_paths(&project, &pc_dir)
+    .args(["generate", "--update-lock"])
+    .output()
+    .expect("generate --update-lock");
+  assert_failure("unqueryable generate --update-lock", &output);
+  let stderr = String::from_utf8_lossy(&output.stderr);
+  assert!(stderr.contains("Cannot update Jekt.lock"), "stderr:\n{stderr}");
+  assert!(stderr.contains("- alpha:"), "stderr:\n{stderr}");
+  assert!(stderr.contains("not found"), "stderr:\n{stderr}");
+  assert!(stderr.contains("was not written or updated"), "stderr:\n{stderr}");
+  assert_eq!(lock_text(&project), original_lock);
+
+  fs::remove_file(lock_path(&project)).expect("remove Jekt.lock");
+  let output = jekt_with_paths(&project, &pc_dir)
+    .args(["generate", "--update-lock"])
+    .output()
+    .expect("generate --update-lock missing lock");
+  assert_failure("unqueryable generate --update-lock missing lock", &output);
+  let stderr = String::from_utf8_lossy(&output.stderr);
+  assert!(stderr.contains("- alpha:"), "stderr:\n{stderr}");
+  assert!(stderr.contains("was not written or updated"), "stderr:\n{stderr}");
+  assert!(
+    !lock_path(&project).exists(),
+    "Jekt.lock must not be created by --update-lock"
+  );
+}
+
+#[test]
+fn locked_rejects_unqueryable_dependencies_before_generation() {
+  if !require_pkgconf("locked_rejects_unqueryable_dependencies_before_generation") {
+    return;
+  }
+  let tmp = TempDir::new("locked-unqueryable");
+  let project = tmp.path().join("project");
+  let pc_dir = tmp.path().join("pc");
+  write_file(
+    &project.join("Jekt.toml"),
+    "[package]\nname = \"lockedapp\"\nversion = \"0.1.0\"\n\n[dependencies]\nalpha = \">= 1.0\"\n",
+  );
+  write_main(&project);
+  write_pc(&pc_dir, "alpha", "1.0", "");
+
+  let output = jekt_with_paths(&project, &pc_dir).arg("generate").output().expect("initial generate");
+  assert_success("initial generate", &output);
+  let original_lock = lock_text(&project);
+  let _ = fs::remove_dir_all(project.join("target"));
+
+  write_file(
+    &project.join("Jekt.toml"),
+    "[package]\nname = \"lockedapp\"\nversion = \"0.1.0\"\n\n[dependencies]\nalpha = \">= 1.0\"\nbeta = \">= 1.0\"\n",
+  );
+  let output = jekt_with_paths(&project, &pc_dir)
+    .args(["build", "--locked"])
+    .output()
+    .expect("build --locked with new unqueryable dep");
+  assert_failure("new unqueryable build --locked", &output);
+  let stderr = String::from_utf8_lossy(&output.stderr);
+  assert!(stderr.contains("Cannot verify Jekt.lock"), "stderr:\n{stderr}");
+  assert!(stderr.contains("- beta:"), "stderr:\n{stderr}");
+  assert!(stderr.contains("not found"), "stderr:\n{stderr}");
+  assert!(
+    !project.join("target/dev/build.ninja").exists(),
+    "build.ninja must not be written before lock check"
+  );
+  assert_eq!(lock_text(&project), original_lock);
+
+  write_file(
+    &project.join("Jekt.toml"),
+    "[package]\nname = \"lockedapp\"\nversion = \"0.1.0\"\n\n[dependencies]\nalpha = \">= 1.0\"\n",
+  );
+  fs::remove_file(pc_dir.join("alpha.pc")).expect("remove alpha.pc");
+  let output = jekt_with_paths(&project, &pc_dir)
+    .args(["generate", "--locked"])
+    .output()
+    .expect("generate --locked with existing unqueryable dep");
+  assert_failure("existing unqueryable generate --locked", &output);
+  let stderr = String::from_utf8_lossy(&output.stderr);
+  assert!(stderr.contains("Cannot verify Jekt.lock"), "stderr:\n{stderr}");
+  assert!(stderr.contains("- alpha:"), "stderr:\n{stderr}");
+  assert!(!stderr.contains("- alpha 1.0"), "stderr:\n{stderr}");
+  assert!(
+    !project.join("target/dev/build.ninja").exists(),
+    "build.ninja must not be written before lock check"
+  );
+  assert_eq!(lock_text(&project), original_lock);
+
+  fs::remove_file(lock_path(&project)).expect("remove Jekt.lock");
+  let output = jekt_with_paths(&project, &pc_dir)
+    .args(["generate", "--locked"])
+    .output()
+    .expect("generate --locked with missing lock and unqueryable dep");
+  assert_failure("missing lock and unqueryable generate --locked", &output);
+  let stderr = String::from_utf8_lossy(&output.stderr);
+  assert!(stderr.contains("Jekt.lock is missing"), "stderr:\n{stderr}");
+  assert!(stderr.contains("- alpha:"), "stderr:\n{stderr}");
+  assert!(!lock_path(&project).exists(), "Jekt.lock must not be created by --locked");
+}
+
+#[test]
+fn default_generate_skips_lock_creation_for_unqueryable_dependency() {
+  if !require_pkgconf("default_generate_skips_lock_creation_for_unqueryable_dependency") {
+    return;
+  }
+  let tmp = TempDir::new("default-missing-unqueryable");
+  let project = tmp.path().join("project");
+  let empty_pc = tmp.path().join("empty-pc");
+  fs::create_dir_all(&empty_pc).expect("create empty pc dir");
+  let fake = tmp.path().join("fake-pkgconf");
+  write_fake_pkgconf(&fake);
+  write_file(
+    &project.join("Jekt.toml"),
+    "[package]\nname = \"defaultapp\"\nversion = \"0.1.0\"\n\n[dependencies]\nunqueryable = \">= 1.0\"\n",
+  );
+  write_main(&project);
+
+  let output = jekt(&project)
+    .args(["generate", "--pkgconf"])
+    .arg(&fake)
+    .env("PKG_CONFIG_PATH", &empty_pc)
+    .env("PKG_CONFIG_LIBDIR", &empty_pc)
+    .output()
+    .expect("default generate with unqueryable dep");
+  assert_success("default generate with unqueryable dep", &output);
+  let stderr = String::from_utf8_lossy(&output.stderr);
+  assert!(stderr.contains("warning: Jekt.lock was not created"), "stderr:\n{stderr}");
+  assert!(stderr.contains("- unqueryable:"), "stderr:\n{stderr}");
+  assert!(stderr.contains("Package unqueryable not found"), "stderr:\n{stderr}");
+  assert!(
+    !lock_path(&project).exists(),
+    "Jekt.lock must not be created when dependency resolution is incomplete"
+  );
+}
+
+#[test]
+fn default_generate_warns_and_preserves_existing_lock_for_unqueryable_dependency() {
+  if !require_pkgconf("default_generate_warns_and_preserves_existing_lock_for_unqueryable_dependency") {
+    return;
+  }
+  let tmp = TempDir::new("default-existing-unqueryable");
+  let project = tmp.path().join("project");
+  let empty_pc = tmp.path().join("empty-pc");
+  fs::create_dir_all(&empty_pc).expect("create empty pc dir");
+  let fake = tmp.path().join("fake-pkgconf");
+  write_fake_pkgconf(&fake);
+  write_file(
+    &project.join("Jekt.toml"),
+    "[package]\nname = \"defaultexisting\"\nversion = \"0.1.0\"\n\n[dependencies]\nunqueryable = \">= 1.0\"\n",
+  );
+  write_main(&project);
+  let existing_lock = "# This file is automatically generated by Jekt.\n# Do not edit manually.\nversion = 1\n\n[[package]]\nname = \"unqueryable\"\nsource = \"pkgconf\"\nversion = \"1.0.0\"\nrequires = []\n";
+  write_file(&lock_path(&project), existing_lock);
+
+  let output = jekt(&project)
+    .args(["generate", "--pkgconf"])
+    .arg(&fake)
+    .env("PKG_CONFIG_PATH", &empty_pc)
+    .env("PKG_CONFIG_LIBDIR", &empty_pc)
+    .output()
+    .expect("default generate with existing lock and unqueryable dep");
+  assert_success("default generate with existing lock and unqueryable dep", &output);
+  let stderr = String::from_utf8_lossy(&output.stderr);
+  assert!(stderr.contains("warning: Jekt.lock was not updated"), "stderr:\n{stderr}");
+  assert!(stderr.contains("- unqueryable:"), "stderr:\n{stderr}");
+  assert!(stderr.contains("Package unqueryable not found"), "stderr:\n{stderr}");
+  assert!(
+    stderr.contains("omitted unqueryable dependencies appear as removals"),
+    "stderr:\n{stderr}"
+  );
+  assert!(stderr.contains("- unqueryable 1.0.0 (pkgconf)"), "stderr:\n{stderr}");
+  assert_eq!(lock_text(&project), existing_lock);
 }

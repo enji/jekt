@@ -44,6 +44,18 @@ pub(crate) struct LockedPackage {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UnqueryableDep {
+  pub(crate) name: String,
+  pub(crate) reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LockCollection {
+  pub(crate) lockfile: Lockfile,
+  pub(crate) unqueryable: Vec<UnqueryableDep>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Lockfile {
   pub(crate) version: u32,
   pub(crate) packages: Vec<LockedPackage>,
@@ -93,6 +105,13 @@ pub(crate) enum LockMode {
   Update,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum UnqueryableAction {
+  Error(String),
+  WarnMissing(String),
+  WarnExisting(String),
+}
+
 impl LockMode {
   pub(crate) fn from_flags(locked: bool, update_lock: bool) -> Result<Self, String> {
     match (locked, update_lock) {
@@ -101,6 +120,46 @@ impl LockMode {
       (false, true) => Ok(LockMode::Update),
       (false, false) => Ok(LockMode::Default),
     }
+  }
+}
+
+fn format_unqueryable(unqueryable: &[UnqueryableDep]) -> String {
+  let mut sorted: Vec<&UnqueryableDep> = unqueryable.iter().collect();
+  sorted.sort_by(|left, right| left.name.cmp(&right.name));
+  sorted
+    .into_iter()
+    .map(|dep| format!("- {}: {}", dep.name, dep.reason))
+    .collect::<Vec<_>>()
+    .join("\n")
+}
+
+fn unqueryable_action(mode: LockMode, lock_exists: bool, unqueryable: &[UnqueryableDep]) -> Option<UnqueryableAction> {
+  if unqueryable.is_empty() {
+    return None;
+  }
+  let list = format_unqueryable(unqueryable);
+  match mode {
+    LockMode::Update => Some(UnqueryableAction::Error(format!(
+      "Cannot update {LOCKFILE_NAME}: dependency resolution was incomplete.\nUnqueryable pkgconf dependencies:\n{list}\n{LOCKFILE_NAME} was not written or updated."
+    ))),
+    LockMode::Locked => Some(UnqueryableAction::Error(if lock_exists {
+      format!(
+        "Cannot verify {LOCKFILE_NAME}: dependency resolution was incomplete.\nUnqueryable pkgconf dependencies:\n{list}\nRun with --update-lock after fixing dependencies to refresh {LOCKFILE_NAME}."
+      )
+    } else {
+      format!(
+        "{LOCKFILE_NAME} is missing and dependency resolution was incomplete.\nUnqueryable pkgconf dependencies:\n{list}\n{LOCKFILE_NAME} was not created."
+      )
+    })),
+    LockMode::Default => Some(if lock_exists {
+      UnqueryableAction::WarnExisting(format!(
+        "warning: {LOCKFILE_NAME} was not updated because dependency resolution was incomplete.\nUnqueryable pkgconf dependencies:\n{list}"
+      ))
+    } else {
+      UnqueryableAction::WarnMissing(format!(
+        "warning: {LOCKFILE_NAME} was not created because dependency resolution was incomplete.\nUnqueryable pkgconf dependencies:\n{list}"
+      ))
+    }),
   }
 }
 
@@ -352,6 +411,7 @@ fn collect_from_project(
   root_canon: &Path,
   cfg: &ResolvedBuildConfig,
   packages: &mut BTreeMap<String, LockedPackage>,
+  unqueryable: &mut BTreeMap<String, String>,
   visited: &mut HashSet<std::path::PathBuf>,
 ) -> Result<(), String> {
   let project_canon = fs::canonicalize(project_dir).unwrap_or_else(|_| project_dir.to_path_buf());
@@ -380,14 +440,14 @@ fn collect_from_project(
     let version = match query_modversion(&cfg.pkgconf_bin, &[], &name) {
       Ok(version) => version,
       Err(err) => {
-        eprintln!("warning: skipping pkgconf package '{name}' in {LOCKFILE_NAME}: {err}");
+        unqueryable.entry(name.clone()).or_insert(err);
         continue;
       }
     };
     let raw_requires = match query_requires(&cfg.pkgconf_bin, &[], &name) {
       Ok(requires) => requires,
       Err(err) => {
-        eprintln!("warning: skipping pkgconf package '{name}' in {LOCKFILE_NAME}: {err}");
+        unqueryable.entry(name.clone()).or_insert(err);
         continue;
       }
     };
@@ -430,20 +490,35 @@ fn collect_from_project(
       path: Some(relative),
       requires,
     });
-    collect_from_project(&sub_canon, &sub_manifest, root_canon, cfg, packages, visited)?;
+    collect_from_project(&sub_canon, &sub_manifest, root_canon, cfg, packages, unqueryable, visited)?;
   }
   Ok(())
 }
 
-pub(crate) fn collect_lockfile(root_dir: &Path, manifest: &Manifest, cfg: &ResolvedBuildConfig) -> Result<Lockfile, String> {
+pub(crate) fn collect_lockfile(
+  root_dir: &Path,
+  manifest: &Manifest,
+  cfg: &ResolvedBuildConfig,
+) -> Result<LockCollection, String> {
   let root_canon = fs::canonicalize(root_dir).unwrap_or_else(|_| root_dir.to_path_buf());
   let mut packages = BTreeMap::new();
+  let mut unqueryable = BTreeMap::new();
   let mut visited = HashSet::new();
-  collect_from_project(root_dir, manifest, &root_canon, cfg, &mut packages, &mut visited)?;
-  Ok(canonicalize_lockfile(Lockfile {
+  collect_from_project(
+    root_dir,
+    manifest,
+    &root_canon,
+    cfg,
+    &mut packages,
+    &mut unqueryable,
+    &mut visited,
+  )?;
+  let lockfile = canonicalize_lockfile(Lockfile {
     version: LOCKFILE_VERSION,
     packages: packages.into_values().collect(),
-  }))
+  });
+  let unqueryable = unqueryable.into_iter().map(|(name, reason)| UnqueryableDep { name, reason }).collect();
+  Ok(LockCollection { lockfile, unqueryable })
 }
 
 pub(crate) fn sync_lockfile(
@@ -452,13 +527,36 @@ pub(crate) fn sync_lockfile(
   cfg: &ResolvedBuildConfig,
   mode: LockMode,
 ) -> Result<(), String> {
-  let expected = collect_lockfile(root_dir, manifest, cfg)?;
+  let collection = collect_lockfile(root_dir, manifest, cfg)?;
+  let expected = collection.lockfile;
   let lock_path = root_dir.join(LOCKFILE_NAME);
   let existing_raw = match fs::read_to_string(&lock_path) {
     Ok(raw) => Some(raw),
     Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
     Err(err) => return Err(format!("Failed to read {LOCKFILE_NAME}: {err}")),
   };
+  if let Some(action) = unqueryable_action(mode, existing_raw.is_some(), &collection.unqueryable) {
+    match action {
+      UnqueryableAction::Error(message) => return Err(message),
+      UnqueryableAction::WarnMissing(message) => {
+        eprintln!("{message}");
+        return Ok(());
+      }
+      UnqueryableAction::WarnExisting(message) => {
+        eprintln!("{message}");
+        let raw = existing_raw.as_deref().unwrap_or_default();
+        let actual = parse_lockfile(raw)?;
+        let diffs = diff_lockfiles(&expected, &actual);
+        if !diffs.is_empty() {
+          eprintln!(
+            "warning: {LOCKFILE_NAME} is out of date (omitted unqueryable dependencies appear as removals):\n{}\nRun with --update-lock to refresh {LOCKFILE_NAME}.",
+            format_diff(&diffs)
+          );
+        }
+        return Ok(());
+      }
+    }
+  }
   match mode {
     LockMode::Locked => {
       let Some(raw) = existing_raw else {
@@ -655,5 +753,90 @@ mod tests {
     assert_eq!(clean_require_name("gtk+-3.0 = 3.0").as_deref(), Some("gtk+-3.0"));
     assert_eq!(clean_require_name("libfoo.2<2"), Some("libfoo.2".to_string()));
     assert_eq!(clean_require_name("   "), None);
+  }
+
+  #[test]
+  fn format_unqueryable_sorts_deterministically() {
+    let deps = vec![
+      UnqueryableDep {
+        name: "zeta".to_string(),
+        reason: "missing zeta".to_string(),
+      },
+      UnqueryableDep {
+        name: "alpha".to_string(),
+        reason: "missing alpha".to_string(),
+      },
+    ];
+    assert_eq!(format_unqueryable(&deps), "- alpha: missing alpha\n- zeta: missing zeta");
+  }
+
+  #[test]
+  fn unqueryable_action_decides_by_mode_and_lock_presence() {
+    let deps = vec![UnqueryableDep {
+      name: "missing".to_string(),
+      reason: "Package 'missing' not found".to_string(),
+    }];
+    assert_eq!(unqueryable_action(LockMode::Default, false, &[]), None);
+
+    for lock_exists in [false, true] {
+      let action = unqueryable_action(LockMode::Update, lock_exists, &deps).expect("update action");
+      match action {
+        UnqueryableAction::Error(message) => {
+          assert!(message.contains("Cannot update Jekt.lock"), "message:\n{message}");
+          assert!(
+            message.contains("- missing: Package 'missing' not found"),
+            "message:\n{message}"
+          );
+          assert!(message.contains("was not written or updated"), "message:\n{message}");
+        }
+        other => panic!("unexpected action: {other:?}"),
+      }
+    }
+
+    match unqueryable_action(LockMode::Locked, true, &deps).expect("locked existing action") {
+      UnqueryableAction::Error(message) => {
+        assert!(message.contains("Cannot verify Jekt.lock"), "message:\n{message}");
+        assert!(
+          message.contains("- missing: Package 'missing' not found"),
+          "message:\n{message}"
+        );
+        assert!(!message.contains("- missing 1.0"), "message:\n{message}");
+      }
+      other => panic!("unexpected action: {other:?}"),
+    }
+
+    match unqueryable_action(LockMode::Locked, false, &deps).expect("locked missing action") {
+      UnqueryableAction::Error(message) => {
+        assert!(message.contains("Jekt.lock is missing"), "message:\n{message}");
+        assert!(
+          message.contains("- missing: Package 'missing' not found"),
+          "message:\n{message}"
+        );
+        assert!(message.contains("was not created"), "message:\n{message}");
+      }
+      other => panic!("unexpected action: {other:?}"),
+    }
+
+    match unqueryable_action(LockMode::Default, false, &deps).expect("default missing action") {
+      UnqueryableAction::WarnMissing(message) => {
+        assert!(message.contains("Jekt.lock was not created"), "message:\n{message}");
+        assert!(
+          message.contains("- missing: Package 'missing' not found"),
+          "message:\n{message}"
+        );
+      }
+      other => panic!("unexpected action: {other:?}"),
+    }
+
+    match unqueryable_action(LockMode::Default, true, &deps).expect("default existing action") {
+      UnqueryableAction::WarnExisting(message) => {
+        assert!(message.contains("Jekt.lock was not updated"), "message:\n{message}");
+        assert!(
+          message.contains("- missing: Package 'missing' not found"),
+          "message:\n{message}"
+        );
+      }
+      other => panic!("unexpected action: {other:?}"),
+    }
   }
 }
