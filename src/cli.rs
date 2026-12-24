@@ -29,6 +29,8 @@ pub(crate) enum Commands {
   Generate(CommonArgsOnly),
   /// Install built binaries, libraries, headers, and .pc files
   Install(InstallArgs),
+  /// Remove build artifacts from target/
+  Clean(CleanArgs),
 }
 
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,6 +149,19 @@ pub(crate) struct CommonBuildOpts {
 pub(crate) struct CommonArgsOnly {
   #[command(flatten)]
   pub(crate) common: CommonBuildOpts,
+}
+
+#[derive(Args, Debug, Clone)]
+pub(crate) struct CleanArgs {
+  /// Clean only the release target directory
+  #[arg(long, conflicts_with = "profile")]
+  pub(crate) release: bool,
+  /// Clean only the specified profile target directory
+  #[arg(long, conflicts_with = "release")]
+  pub(crate) profile: Option<String>,
+  /// Print planned removals without deleting files
+  #[arg(long)]
+  pub(crate) dry_run: bool,
 }
 
 #[derive(Args, Debug, Clone)]

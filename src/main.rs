@@ -1,3 +1,4 @@
+mod clean;
 mod cli;
 mod install;
 mod manifest;
@@ -43,6 +44,11 @@ fn main() {
 fn run() -> Result<(), String> {
   let cli = Cli::parse();
 
+  if let Commands::Clean(args) = &cli.command {
+    let root_dir = env::current_dir().map_err(|e| e.to_string())?;
+    return crate::clean::clean_project(&root_dir, args);
+  }
+
   let (common_opts, mode, install_args) = match &cli.command {
     Commands::New(new_args) => return scaffold_new_project(new_args),
     Commands::Init(init_args) => return scaffold_init_project(init_args),
@@ -51,6 +57,7 @@ fn run() -> Result<(), String> {
     Commands::Test(t) => (&t.common, "test", None),
     Commands::Generate(g) => (&g.common, "generate", None),
     Commands::Install(i) => (&i.common, "install", Some(i)),
+    Commands::Clean(_) => unreachable!(),
   };
 
   let cfg = if mode == "install" {
@@ -281,6 +288,7 @@ mod tests {
   use std::path::Path;
 
   use super::*;
+  use crate::clean::*;
   use crate::cli::*;
   use crate::install::*;
   use crate::manifest::*;
@@ -806,5 +814,58 @@ mod tests {
     assert!(!is_dir_in_path(Path::new("."), Some(std::ffi::OsStr::new(""))));
     assert!(!is_dir_in_path(&bin, Some(std::ffi::OsStr::new(":"))));
     assert!(!is_dir_in_path(&bin, None));
+  }
+
+  #[test]
+  fn clean_profile_validation_rejects_unsafe_names() {
+    assert!(validate_profile_name("dev").is_ok());
+    assert!(validate_profile_name("release").is_ok());
+    assert!(validate_profile_name("custom-1").is_ok());
+    assert!(validate_profile_name("../foo").is_err());
+    assert!(validate_profile_name("a/b").is_err());
+    assert!(validate_profile_name("..").is_err());
+    assert!(validate_profile_name("").is_err());
+    assert!(validate_profile_name(".").is_err());
+  }
+
+  #[test]
+  fn clean_symlink_target_matching_handles_relative_and_absolute_targets() {
+    let link = Path::new("/proj/compile_commands.json");
+    let dev = Path::new("/proj/target/dev");
+    assert!(symlink_points_into_dir(
+      link,
+      Path::new("target/dev/compile_commands.json"),
+      dev
+    ));
+    assert!(symlink_points_into_dir(
+      link,
+      Path::new("/proj/target/dev/compile_commands.json"),
+      dev
+    ));
+    assert!(symlink_points_into_dir(
+      link,
+      Path::new("./target/dev/compile_commands.json"),
+      dev
+    ));
+    assert!(!symlink_points_into_dir(
+      link,
+      Path::new("target/release/compile_commands.json"),
+      dev
+    ));
+    assert!(!symlink_points_into_dir(
+      link,
+      Path::new("../outside/compile_commands.json"),
+      dev
+    ));
+    assert!(!symlink_points_into_dir(
+      link,
+      Path::new("target/dev/../release/compile_commands.json"),
+      dev
+    ));
+    assert!(symlink_points_into_dir(
+      link,
+      Path::new("target/release/compile_commands.json"),
+      Path::new("/proj/target")
+    ));
   }
 }
