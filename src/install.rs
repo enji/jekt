@@ -369,3 +369,97 @@ pub(crate) fn uninstall_project(root_dir: &Path, args: &UninstallArgs) -> Result
   }
   Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+  use std::fs;
+  use std::path::{Path, PathBuf};
+
+  use super::*;
+
+  struct TempDir(PathBuf);
+
+  impl TempDir {
+    fn new(tag: &str) -> Self {
+      let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("system clock before epoch")
+        .as_nanos();
+      let pid = std::process::id();
+      let path = std::env::temp_dir().join(format!("jekt-test-{tag}-{pid}-{nanos}"));
+      fs::create_dir_all(&path).expect("create temp dir");
+      Self(path)
+    }
+
+    fn path(&self) -> &Path {
+      &self.0
+    }
+  }
+
+  impl Drop for TempDir {
+    fn drop(&mut self) {
+      let _ = fs::remove_dir_all(&self.0);
+    }
+  }
+
+  #[test]
+  fn install_prefix_resolution_handles_explicit_home_and_missing_home() {
+    let cwd = Path::new("/work/project");
+    assert_eq!(
+      resolve_install_prefix(Some(Path::new("/opt/app")), None, cwd).expect("absolute prefix"),
+      PathBuf::from("/opt/app")
+    );
+    assert_eq!(
+      resolve_install_prefix(Some(Path::new("rel/prefix")), None, cwd).expect("relative prefix"),
+      cwd.join("rel/prefix")
+    );
+    assert_eq!(
+      resolve_install_prefix(None, Some(std::ffi::OsStr::new("/home/alice")), cwd).expect("home prefix"),
+      PathBuf::from("/home/alice").join(".jekt")
+    );
+    assert!(resolve_install_prefix(None, None, cwd).is_err());
+    assert!(resolve_install_prefix(None, Some(std::ffi::OsStr::new("")), cwd).is_err());
+  }
+
+  #[test]
+  fn join_destdir_strips_prefix_root_and_handles_trailing_slashes() {
+    assert_eq!(
+      join_destdir(Some(Path::new("/tmp/stage")), Path::new("/usr/local")),
+      PathBuf::from("/tmp/stage/usr/local")
+    );
+    assert_eq!(
+      join_destdir(Some(Path::new("/tmp/stage/")), Path::new("/usr/local/")),
+      PathBuf::from("/tmp/stage/usr/local")
+    );
+    assert_eq!(join_destdir(None, Path::new("/usr/local")), PathBuf::from("/usr/local"));
+    assert_eq!(
+      join_destdir(Some(Path::new("/tmp/stage")), Path::new("opt/app")),
+      PathBuf::from("/tmp/stage/opt/app")
+    );
+    assert_eq!(
+      resolve_destdir(Some(Path::new("/cli")), Some(std::ffi::OsStr::new("/env"))),
+      Some(PathBuf::from("/cli"))
+    );
+    assert_eq!(
+      resolve_destdir(None, Some(std::ffi::OsStr::new("/env"))),
+      Some(PathBuf::from("/env"))
+    );
+    assert_eq!(resolve_destdir(None, Some(std::ffi::OsStr::new(""))), None);
+    assert_eq!(resolve_destdir(None, None), None);
+  }
+
+  #[test]
+  fn is_dir_in_path_handles_presence_trailing_slash_and_empty_entries() {
+    let tmp = TempDir::new("install-path");
+    let bin = tmp.path().join("bin");
+    fs::create_dir_all(&bin).expect("create bin dir");
+    let present = format!("{}:/nonexistent", bin.display());
+    assert!(is_dir_in_path(&bin, Some(std::ffi::OsStr::new(present.as_str()))));
+    let trailing = format!("{}/", bin.display());
+    assert!(is_dir_in_path(&bin, Some(std::ffi::OsStr::new(trailing.as_str()))));
+    assert!(!is_dir_in_path(&bin, Some(std::ffi::OsStr::new("/nonexistent"))));
+    assert!(!is_dir_in_path(Path::new("."), Some(std::ffi::OsStr::new(""))));
+    assert!(!is_dir_in_path(&bin, Some(std::ffi::OsStr::new(":"))));
+    assert!(!is_dir_in_path(&bin, None));
+  }
+}

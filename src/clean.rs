@@ -84,3 +84,63 @@ pub(crate) fn clean_project(root_dir: &Path, args: &CleanArgs) -> Result<(), Str
   }
   Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+  use std::path::Path;
+
+  use super::*;
+
+  #[test]
+  fn clean_profile_validation_rejects_unsafe_names() {
+    assert!(validate_profile_name("dev").is_ok());
+    assert!(validate_profile_name("release").is_ok());
+    assert!(validate_profile_name("custom-1").is_ok());
+    assert!(validate_profile_name("../foo").is_err());
+    assert!(validate_profile_name("a/b").is_err());
+    assert!(validate_profile_name("..").is_err());
+    assert!(validate_profile_name("").is_err());
+    assert!(validate_profile_name(".").is_err());
+  }
+
+  #[test]
+  fn clean_symlink_target_matching_handles_relative_and_absolute_targets() {
+    let link = Path::new("/proj/compile_commands.json");
+    let dev = Path::new("/proj/target/dev");
+    assert!(symlink_points_into_dir(
+      link,
+      Path::new("target/dev/compile_commands.json"),
+      dev
+    ));
+    assert!(symlink_points_into_dir(
+      link,
+      Path::new("/proj/target/dev/compile_commands.json"),
+      dev
+    ));
+    assert!(symlink_points_into_dir(
+      link,
+      Path::new("./target/dev/compile_commands.json"),
+      dev
+    ));
+    assert!(!symlink_points_into_dir(
+      link,
+      Path::new("target/release/compile_commands.json"),
+      dev
+    ));
+    assert!(!symlink_points_into_dir(
+      link,
+      Path::new("../outside/compile_commands.json"),
+      dev
+    ));
+    assert!(!symlink_points_into_dir(
+      link,
+      Path::new("target/dev/../release/compile_commands.json"),
+      dev
+    ));
+    assert!(symlink_points_into_dir(
+      link,
+      Path::new("target/release/compile_commands.json"),
+      Path::new("/proj/target")
+    ));
+  }
+}

@@ -973,3 +973,208 @@ pub(crate) fn sync_compile_commands(
 
   Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+  use std::collections::{BTreeMap, HashSet};
+  use std::path::{Path, PathBuf};
+  use std::process::Command;
+  use std::{env, fs};
+
+  use super::*;
+  use crate::cli::ResolvedBuildConfig;
+  use crate::pkgconf::find_in_path;
+
+  struct TempDir(PathBuf);
+
+  impl TempDir {
+    fn new(tag: &str) -> Self {
+      let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("system clock before epoch")
+        .as_nanos();
+      let pid = std::process::id();
+      let path = env::temp_dir().join(format!("jekt-test-{tag}-{pid}-{nanos}"));
+      fs::create_dir_all(&path).expect("create temp dir");
+      Self(path)
+    }
+
+    fn path(&self) -> &Path {
+      &self.0
+    }
+  }
+
+  impl Drop for TempDir {
+    fn drop(&mut self) {
+      let _ = fs::remove_dir_all(&self.0);
+    }
+  }
+
+  fn write_file(path: &Path, contents: &str) {
+    if let Some(parent) = path.parent() {
+      fs::create_dir_all(parent).expect("create parent dir");
+    }
+    fs::write(path, contents).expect("write temp file");
+  }
+
+  fn minimal_manifest(extra: &str) -> String {
+    format!("[package]\nname = \"demo\"\nversion = \"0.1.0\"\nstd = \"c++23\"\nc-std = \"c17\"\n\n{extra}")
+  }
+
+  fn test_cfg(profile: &str) -> ResolvedBuildConfig {
+    ResolvedBuildConfig {
+      profile: profile.to_string(),
+      features: Vec::new(),
+      no_default_features: false,
+      force_regen: false,
+      pkgconf_bin: "pkgconf".to_string(),
+      cli_cc: None,
+      cli_cxx: None,
+    }
+  }
+
+  fn generate_with_cfg(root: &Path, cfg: &ResolvedBuildConfig) -> Result<GeneratedProject, String> {
+    let mut shared_pc_dirs = Vec::new();
+    let mut workspace_stack = Vec::new();
+    let mut workspace_cache = BTreeMap::new();
+    let mut included_subninjas = HashSet::new();
+    generate_project(
+      root,
+      cfg,
+      &mut shared_pc_dirs,
+      true,
+      &mut workspace_stack,
+      &mut workspace_cache,
+      &mut included_subninjas,
+    )
+  }
+
+  fn strings(items: &[&str]) -> Vec<String> {
+    items.iter().map(|item| (*item).to_string()).collect()
+  }
+
+  #[test]
+  fn gcc_thin_warning_child() {
+    let Some(root) = env::var_os("JEKT_TEST_GCC_THIN_ROOT") else {
+      return;
+    };
+    generate_with_cfg(&PathBuf::from(root), &test_cfg("release")).expect("generate thin LTO test project");
+  }
+
+  #[test]
+  fn gcc_thin_falls_back_and_warns() {
+    let tmp = TempDir::new("thin-warning");
+    let manifest = minimal_manifest(
+      "[profile.release]\nlto = \"thin\"\n\n[toolchain]\ncc = \"jekt-missing-cc\"\ncxx = \"jekt-missing-cxx\"\n",
+    );
+    write_file(&tmp.path().join("Jekt.toml"), &manifest);
+
+    let exe = env::current_exe().expect("current test executable");
+    let output = Command::new(exe)
+      .args(["--exact", "--nocapture", "ninja::tests::gcc_thin_warning_child"])
+      .env("JEKT_TEST_GCC_THIN_ROOT", tmp.path())
+      .output()
+      .expect("run child test");
+    assert!(
+      output.status.success(),
+      "child test failed: {}",
+      String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+      stderr.contains("warning: lto = \"thin\" is not supported by GCC; falling back to -flto"),
+      "expected thin LTO warning, got: {stderr}"
+    );
+    let ninja = fs::read_to_string(tmp.path().join("target/release/build.ninja")).expect("read build.ninja");
+    assert!(ninja.contains("-flto"));
+    assert!(!ninja.contains("-flto=thin"));
+  }
+
+  #[test]
+  fn ar_selection_priority_after_profile_resolution() {
+    let explicit = TempDir::new("ar-explicit");
+    write_file(
+      &explicit.path().join("Jekt.toml"),
+      &minimal_manifest(
+        "[profile.release]\nlto = true\n\n[toolchain]\ncc = \"jekt-missing-cc\"\ncxx = \"jekt-missing-cxx\"\nar = \"custom-ar\"\n",
+      ),
+    );
+    let explicit_project = generate_with_cfg(explicit.path(), &test_cfg("release")).expect("generate explicit ar");
+    let explicit_ninja = fs::read_to_string(explicit_project.ninja_path).expect("read explicit ar ninja");
+    assert!(explicit_ninja.contains("\nar = custom-ar\n"));
+
+    let lto = TempDir::new("ar-lto");
+    write_file(
+      &lto.path().join("Jekt.toml"),
+      &minimal_manifest("[profile.release]\nlto = true\n\n[toolchain]\ncc = \"jekt-missing-cc\"\ncxx = \"jekt-missing-cxx\"\n"),
+    );
+    let lto_project = generate_with_cfg(lto.path(), &test_cfg("release")).expect("generate LTO ar");
+    let lto_ninja = fs::read_to_string(lto_project.ninja_path).expect("read LTO ar ninja");
+    let expected_lto_ar = if find_in_path("gcc-ar").is_some() {
+      "gcc-ar"
+    } else if find_in_path("llvm-ar").is_some() {
+      "llvm-ar"
+    } else {
+      "ar"
+    };
+    assert!(lto_ninja.contains(&format!("\nar = {expected_lto_ar}\n")));
+
+    let no_lto = TempDir::new("ar-no-lto");
+    write_file(
+      &no_lto.path().join("Jekt.toml"),
+      &minimal_manifest(
+        "[profile.release]\nlto = false\n\n[toolchain]\ncc = \"jekt-missing-cc\"\ncxx = \"jekt-missing-cxx\"\n",
+      ),
+    );
+    let no_lto_project = generate_with_cfg(no_lto.path(), &test_cfg("release")).expect("generate non-LTO ar");
+    let no_lto_ninja = fs::read_to_string(no_lto_project.ninja_path).expect("read non-LTO ar ninja");
+    assert!(no_lto_ninja.contains("\nar = ar\n"));
+  }
+
+  #[test]
+  fn quote_ninja_shell_arg_preserves_spaces_and_escapes_specials() {
+    assert_eq!(quote_ninja_shell_arg("plain"), "'plain'");
+    assert_eq!(quote_ninja_shell_arg("two words"), "'two words'");
+    assert_eq!(quote_ninja_shell_arg("a'b"), "'a'\\''b'");
+    assert_eq!(quote_ninja_shell_arg("$HOME"), "'$$HOME'");
+    assert_eq!(quote_ninja_shell_arg("x y$z'q"), "'x y$$z'\\''q'");
+  }
+
+  #[test]
+  fn regenerate_ninja_quotes_forwarded_arguments() {
+    let tmp = TempDir::new("regen-quote");
+    write_file(&tmp.path().join("Jekt.toml"), &minimal_manifest(""));
+    let cfg = ResolvedBuildConfig {
+      profile: "dev".to_string(),
+      features: vec!["feat one".to_string(), "two".to_string()],
+      no_default_features: true,
+      force_regen: false,
+      pkgconf_bin: "pkg$conf".to_string(),
+      cli_cc: Some("cc path$1".to_string()),
+      cli_cxx: Some("cxx'tool".to_string()),
+    };
+    let project = generate_with_cfg(tmp.path(), &cfg).expect("generate regen test project");
+    let ninja = fs::read_to_string(project.ninja_path).expect("read regen build.ninja");
+    let expected = "command = $self_exe generate --profile 'dev' --force --pkgconf 'pkg$$conf' --features 'feat one,two' --no-default-features --cc 'cc path$$1' --cxx 'cxx'\\''tool'";
+    assert!(ninja.contains(expected), "missing quoted regen command in:\n{ninja}");
+  }
+
+  #[test]
+  fn format_ninja_shell_flags_quotes_only_when_needed() {
+    let flags = strings(&["-O3", "-Wall", "-I/usr/include", "-I/a b", "-Wl,-rpath,$ORIGIN", "a'b", ""]);
+    assert_eq!(
+      format_ninja_shell_flags(&flags),
+      "-O3 -Wall -I/usr/include '-I/a b' '-Wl,-rpath,$$ORIGIN' 'a'\\''b' ''"
+    );
+    for token in [
+      "a\"b", "a\\b", "a$b", "a`b", "a;b", "a&b", "a|b", "a<b", "a>b", "a(b", "a)b", "a*b", "a?b", "a#b", "a~b", "a!b",
+    ] {
+      let formatted = format_ninja_shell_flags(&[token.to_string()]);
+      assert!(
+        formatted.starts_with('\'') && formatted.ends_with('\''),
+        "token {token:?} was not quoted: {formatted}"
+      );
+    }
+  }
+}

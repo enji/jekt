@@ -378,3 +378,51 @@ pub(crate) fn parse_dep_map(raw: Option<BTreeMap<String, DepValue>>) -> BTreeMap
   }
   out
 }
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn lto_flag_selection_matches_compiler_family() {
+    assert_eq!(LtoSetting::Bool(false).as_flag(true), None);
+    assert_eq!(LtoSetting::Bool(false).as_flag(false), None);
+    assert_eq!(LtoSetting::Bool(true).as_flag(false).as_deref(), Some("-flto"));
+    assert_eq!(LtoSetting::Mode("off".to_string()).as_flag(false), None);
+    assert_eq!(LtoSetting::Mode("false".to_string()).as_flag(true), None);
+    assert_eq!(
+      LtoSetting::Mode("thin".to_string()).as_flag(true).as_deref(),
+      Some("-flto=thin")
+    );
+    assert_eq!(LtoSetting::Mode("thin".to_string()).as_flag(false).as_deref(), Some("-flto"));
+    assert_eq!(
+      LtoSetting::Mode("auto".to_string()).as_flag(false).as_deref(),
+      Some("-flto=auto")
+    );
+    assert_eq!(LtoSetting::Mode("auto".to_string()).as_flag(true).as_deref(), Some("-flto"));
+    assert_eq!(LtoSetting::Mode("full".to_string()).as_flag(false).as_deref(), Some("-flto"));
+  }
+
+  #[test]
+  fn effective_export_pc_truth_table_and_lib_defaults() {
+    let default_lib = LibConfig::default();
+    assert_eq!(default_lib.kind, "static");
+    assert!(default_lib.export_pc);
+    assert!(!effective_export_pc(false, None));
+    assert!(!effective_export_pc(false, Some(&default_lib)));
+    assert!(effective_export_pc(true, None));
+    assert!(effective_export_pc(true, Some(&default_lib)));
+    let disabled = LibConfig {
+      name: None,
+      kind: "static".to_string(),
+      export_pc: false,
+    };
+    assert!(!effective_export_pc(true, Some(&disabled)));
+    let enabled = LibConfig {
+      name: None,
+      kind: "static".to_string(),
+      export_pc: true,
+    };
+    assert!(effective_export_pc(true, Some(&enabled)));
+  }
+}

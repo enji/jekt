@@ -556,3 +556,211 @@ pub(crate) fn compute_state_fingerprint(
   hash_project_tree(root_dir, &mut hasher, visited)?;
   Ok(format!("{:016x}", hasher.finish()))
 }
+
+#[cfg(test)]
+mod tests {
+  use std::fs;
+  use std::path::{Path, PathBuf};
+
+  use super::*;
+
+  struct TempDir(PathBuf);
+
+  impl TempDir {
+    fn new(tag: &str) -> Self {
+      let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("system clock before epoch")
+        .as_nanos();
+      let pid = std::process::id();
+      let path = std::env::temp_dir().join(format!("jekt-test-{tag}-{pid}-{nanos}"));
+      fs::create_dir_all(&path).expect("create temp dir");
+      Self(path)
+    }
+
+    fn path(&self) -> &Path {
+      &self.0
+    }
+  }
+
+  impl Drop for TempDir {
+    fn drop(&mut self) {
+      let _ = fs::remove_dir_all(&self.0);
+    }
+  }
+
+  fn write_file(path: &Path, contents: &str) {
+    if let Some(parent) = path.parent() {
+      fs::create_dir_all(parent).expect("create parent dir");
+    }
+    fs::write(path, contents).expect("write temp file");
+  }
+
+  fn parse_manifest(raw: &str) -> Manifest {
+    toml::from_str(raw).expect("parse test manifest")
+  }
+
+  #[test]
+  fn resolve_bin_targets_merges_conventions_and_explicit_bins() {
+    let project_dir = Path::new("/tmp/jekt-resolve-bins");
+    let files = ProjectFiles {
+      src_sources: vec![project_dir.join("src/main.cc")],
+      bin_convention_sources: vec![project_dir.join("src/bin/tool.cc")],
+      ..Default::default()
+    };
+
+    let inferred = resolve_bin_targets(project_dir, &parse_manifest("[package]\nname = \"demo\"\n"), &files);
+    let inferred_names: Vec<&str> = inferred.iter().map(|b| b.name.as_str()).collect();
+    assert_eq!(inferred_names, vec!["demo", "tool"]);
+    assert_eq!(inferred[0].path, "src/main.cc");
+    assert_eq!(inferred[1].path, "src/bin/tool.cc");
+
+    let explicit_manifest =
+      parse_manifest("[package]\nname = \"demo\"\n\n[[bin]]\nname = \"custom\"\npath = \"src/custom.cc\"\n");
+    let explicit = resolve_bin_targets(project_dir, &explicit_manifest, &files);
+    let explicit_names: Vec<&str> = explicit.iter().map(|b| b.name.as_str()).collect();
+    assert_eq!(explicit_names, vec!["custom", "tool"]);
+  }
+
+  #[test]
+  fn resolve_example_targets_includes_discovered_and_explicit_entries() {
+    let tmp = TempDir::new("resolve-examples");
+    write_file(&tmp.path().join("examples/auto.cc"), "int main() { return 0; }\n");
+    write_file(&tmp.path().join("examples/nested/main.cc"), "int main() { return 0; }\n");
+    write_file(&tmp.path().join("override.cc"), "int main() { return 1; }\n");
+    write_file(&tmp.path().join("custom.cc"), "int main() { return 2; }\n");
+    let manifest = parse_manifest(
+      "[package]\nname = \"demo\"\n\n[[example]]\nname = \"custom\"\npath = \"custom.cc\"\n\n[[example]]\nname = \"auto\"\npath = \"override.cc\"\n",
+    );
+    let target_dir = tmp.path().join("target/dev");
+    let entries = resolve_example_targets(tmp.path(), &target_dir, &manifest, &[]);
+    assert_eq!(entries.len(), 3);
+    assert_eq!(entries["auto"].0, tmp.path().join("override.cc"));
+    assert_eq!(entries["auto"].1, target_dir.join("examples/auto"));
+    assert_eq!(entries["custom"].0, tmp.path().join("custom.cc"));
+    assert_eq!(entries["nested"].0, tmp.path().join("examples/nested/main.cc"));
+    assert_eq!(entries["nested"].1, target_dir.join("examples/nested"));
+  }
+
+  #[test]
+  fn resolve_test_targets_includes_explicit_and_overrides_stem_entries() {
+    let project_dir = Path::new("/tmp/jekt-resolve-tests");
+    let target_dir = Path::new("/tmp/jekt-resolve-tests/target/dev");
+    let files = ProjectFiles {
+      test_sources: vec![project_dir.join("tests/basic_test.cc"), project_dir.join("tests/other.cc")],
+      ..Default::default()
+    };
+    let manifest = parse_manifest(
+      "[package]\nname = \"demo\"\n\n[[test]]\nname = \"explicit\"\npath = \"tests/custom.cc\"\n\n[[test]]\nname = \"basic_test\"\npath = \"tests/override.cc\"\n",
+    );
+    let entries = resolve_test_targets(project_dir, target_dir, &manifest, &files);
+    assert_eq!(entries.len(), 3);
+    assert_eq!(entries["basic_test"].0, project_dir.join("tests/override.cc"));
+    assert_eq!(entries["basic_test"].1, target_dir.join("tests/basic_test"));
+    assert_eq!(entries["explicit"].0, project_dir.join("tests/custom.cc"));
+    assert_eq!(entries["explicit"].1, target_dir.join("tests/explicit"));
+    assert_eq!(entries["other"].0, project_dir.join("tests/other.cc"));
+  }
+
+  #[test]
+  fn is_path_excluded_matches_project_relative_posix_globs() {
+    let project_dir = Path::new("/proj");
+    let excluded = |rel: &str, patterns: &[&str]| {
+      let path = project_dir.join(rel);
+      let excludes: Vec<String> = patterns.iter().map(|pattern| (*pattern).to_string()).collect();
+      is_path_excluded(project_dir, &path, &excludes)
+    };
+
+    assert!(excluded("src/a.cc", &["src/*.cc"]));
+    assert!(!excluded("src/sub/a.cc", &["src/*.cc"]));
+    assert!(excluded("src/wip.cc", &["src/**/wip.cc"]));
+    assert!(excluded("src/a/b/wip.cc", &["src/**/wip.cc"]));
+    assert!(excluded("src/a/b/leaf.cc", &["src/**"]));
+    assert!(!excluded("other/a/b/leaf.cc", &["src/**"]));
+    assert!(excluded("src/foo.cc", &["src/f?o.cc"]));
+    assert!(!excluded("src/fo.cc", &["src/f?o.cc"]));
+    assert!(!excluded("src/f/oo.cc", &["src/f?o.cc"]));
+    assert!(excluded("src/gen", &["src/gen/"]));
+    assert!(excluded("src/gen/a.cc", &["src/gen/"]));
+    assert!(!excluded("src/generated/a.cc", &["src/gen/"]));
+    assert!(excluded("src/gen2", &["src/gen*/"]));
+    assert!(excluded("src/generated/a.cc", &["src/gen*/"]));
+    assert!(!excluded("src/builder.cc", &["build"]));
+    assert!(!excluded("src/generated/a.cc", &["src/gen"]));
+    assert!(!excluded("src/a.cc", &["", ".", "./"]));
+    assert!(excluded(r"src\gen\file.cc", &["src/gen/"]));
+    assert!(excluded("src/gen/file.cc", &[r"src\gen\"]));
+    assert!(excluded("./src//gen//file.cc", &["src/gen/"]));
+    assert!(excluded("src/日本語.cc", &["src/日本語.cc"]));
+    assert!(excluded("src/日本語.cc", &["src/*.cc"]));
+    assert!(excluded("src/日.cc", &["src/?.cc"]));
+    assert!(!is_path_excluded(
+      project_dir,
+      Path::new("/other/src/a.cc"),
+      &["**".to_string()]
+    ));
+  }
+
+  #[test]
+  fn inline_moc_detection_skips_comments_strings_and_word_fragments() {
+    let tmp = TempDir::new("inline-moc-detect");
+    let source = tmp.path().join("foo.cc");
+    write_file(
+      &source,
+      "// Q_OBJECT\n/* Q_OBJECT */\nconst char* s = \"Q_OBJECT\";\n#include \"foo.moc\"\n",
+    );
+    assert_eq!(detect_inline_moc(&source), None);
+
+    write_file(&source, "class X { MY_Q_OBJECT Q_OBJECT_FAKE };\n#include \"foo.moc\"\n");
+    assert_eq!(detect_inline_moc(&source), None);
+
+    write_file(&source, "class X { Q_OBJECT };\n  #   include   \"foo.moc\"\n");
+    assert_eq!(detect_inline_moc(&source), Some("foo.moc".to_string()));
+
+    write_file(&source, "class X { Q_GADGET };\n#include \"foo.moc\"\n");
+    assert_eq!(detect_inline_moc(&source), Some("foo.moc".to_string()));
+
+    write_file(&source, "namespace N { Q_NAMESPACE }\n#include \"foo.moc\"\n");
+    assert_eq!(detect_inline_moc(&source), Some("foo.moc".to_string()));
+
+    write_file(&source, "class X { Q_OBJECT };\n#include \"bar.moc\"\n");
+    assert_eq!(detect_inline_moc(&source), None);
+
+    write_file(&source, "class X { Q_OBJECT };\n#include \"moc_foo.cpp\"\n");
+    assert_eq!(detect_inline_moc(&source), None);
+  }
+
+  #[test]
+  fn scan_project_files_sorts_inline_moc_sources_and_ignores_headers_and_c_files() {
+    let tmp = TempDir::new("inline-moc-scan");
+    let root = tmp.path();
+    write_file(
+      &root.join("include/foo.hpp"),
+      "#pragma once\nclass H { Q_OBJECT };\n#include \"foo.moc\"\n",
+    );
+    write_file(
+      &root.join("src/z/widget.cc"),
+      "class Z { Q_OBJECT };\n#include \"widget.moc\"\n",
+    );
+    write_file(
+      &root.join("src/a/widget.cc"),
+      "class A { Q_OBJECT };\n#include \"widget.moc\"\n",
+    );
+    write_file(
+      &root.join("src/bin/tool.cc"),
+      "class T { Q_OBJECT };\n#include \"tool.moc\"\n",
+    );
+    write_file(&root.join("src/ignore.c"), "Q_OBJECT\n#include \"ignore.moc\"\n");
+
+    let files = scan_project_files(root, &[]);
+    assert!(files.moc_headers.contains(&root.join("include/foo.hpp")));
+    assert_eq!(
+      files.moc_inline,
+      vec![
+        (root.join("src/a/widget.cc"), "widget.moc".to_string()),
+        (root.join("src/bin/tool.cc"), "tool.moc".to_string()),
+        (root.join("src/z/widget.cc"), "widget.moc".to_string()),
+      ]
+    );
+  }
+}

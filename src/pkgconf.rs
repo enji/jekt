@@ -615,3 +615,213 @@ pub(crate) fn write_install_pc_file(
   }
   Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+  use std::fs;
+  use std::path::{Path, PathBuf};
+
+  use super::*;
+
+  struct TempDir(PathBuf);
+
+  impl TempDir {
+    fn new(tag: &str) -> Self {
+      let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("system clock before epoch")
+        .as_nanos();
+      let pid = std::process::id();
+      let path = std::env::temp_dir().join(format!("jekt-test-{tag}-{pid}-{nanos}"));
+      fs::create_dir_all(&path).expect("create temp dir");
+      Self(path)
+    }
+
+    fn path(&self) -> &Path {
+      &self.0
+    }
+  }
+
+  impl Drop for TempDir {
+    fn drop(&mut self) {
+      let _ = fs::remove_dir_all(&self.0);
+    }
+  }
+
+  fn write_file(path: &Path, contents: &str) {
+    if let Some(parent) = path.parent() {
+      fs::create_dir_all(parent).expect("create parent dir");
+    }
+    fs::write(path, contents).expect("write temp file");
+  }
+
+  fn strings(items: &[&str]) -> Vec<String> {
+    items.iter().map(|item| (*item).to_string()).collect()
+  }
+
+  fn write_file_with_mode(path: &Path, contents: &str, mode: u32) {
+    write_file(path, contents);
+    #[cfg(unix)]
+    {
+      use std::os::unix::fs::PermissionsExt;
+      fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("set permissions");
+    }
+    #[cfg(not(unix))]
+    {
+      let _ = mode;
+    }
+  }
+
+  #[test]
+  fn is_executable_file_checks_file_type_and_permissions() {
+    let tmp = TempDir::new("executable-file");
+    let executable = tmp.path().join("run.sh");
+    let plain = tmp.path().join("plain.txt");
+    let directory = tmp.path().join("subdir");
+    write_file_with_mode(&executable, "#!/bin/sh\n", 0o755);
+    write_file_with_mode(&plain, "data\n", 0o644);
+    fs::create_dir_all(&directory).expect("create directory");
+
+    assert!(is_executable_file(&executable));
+    assert!(!is_executable_file(&plain));
+    assert!(!is_executable_file(&directory));
+    assert!(!is_executable_file(&tmp.path().join("missing")));
+  }
+
+  #[test]
+  fn find_in_path_handles_slash_paths_without_mutating_path() {
+    let tmp = TempDir::new("find-in-path");
+    let executable = tmp.path().join("tool-exe");
+    let plain = tmp.path().join("tool-plain");
+    write_file_with_mode(&executable, "#!/bin/sh\n", 0o755);
+    write_file_with_mode(&plain, "data\n", 0o644);
+    let executable_arg = executable.to_string_lossy().into_owned();
+    let plain_arg = plain.to_string_lossy().into_owned();
+    let missing_arg = tmp.path().join("missing").to_string_lossy().into_owned();
+
+    assert_eq!(find_in_path(&executable_arg), Some(executable));
+    assert_eq!(find_in_path(&plain_arg), None);
+    assert_eq!(find_in_path(&missing_arg), None);
+  }
+
+  #[test]
+  fn split_shell_flags_handles_quotes_escapes_and_errors() {
+    assert_eq!(
+      split_shell_flags(r#"-I"/a b" foo'bar baz'"#).expect("tokenize"),
+      strings(&["-I/a b", "foobar baz"])
+    );
+    assert_eq!(
+      split_shell_flags(r#"foo\ bar baz"#).expect("tokenize"),
+      strings(&["foo bar", "baz"])
+    );
+    assert_eq!(split_shell_flags("\"\" '' ").expect("tokenize"), strings(&["", ""]));
+    assert_eq!(split_shell_flags("a\"\"b").expect("tokenize"), strings(&["ab"]));
+    assert_eq!(split_shell_flags(r#""a\"b""#).expect("tokenize"), strings(&["a\"b"]));
+    assert_eq!(split_shell_flags(r#""a\\b""#).expect("tokenize"), strings(&["a\\b"]));
+    assert_eq!(split_shell_flags(r#""a\$b""#).expect("tokenize"), strings(&["a$b"]));
+    assert_eq!(split_shell_flags(r#""a\`b""#).expect("tokenize"), strings(&["a`b"]));
+    assert_eq!(split_shell_flags(r#""a\xb""#).expect("tokenize"), strings(&["a\\xb"]));
+    assert_eq!(
+      split_shell_flags("héllo 世界 \"ç a\"").expect("tokenize"),
+      strings(&["héllo", "世界", "ç a"])
+    );
+    assert!(split_shell_flags("   ").expect("tokenize").is_empty());
+
+    let single = split_shell_flags("'unterminated").expect_err("unclosed single quote");
+    assert!(single.contains("single quote"), "unexpected error: {single}");
+    let double = split_shell_flags(r#""unterminated"#).expect_err("unclosed double quote");
+    assert!(double.contains("double quote"), "unexpected error: {double}");
+    let trailing = split_shell_flags(r#"foo\"#).expect_err("trailing backslash");
+    assert!(trailing.contains("backslash"), "unexpected error: {trailing}");
+    let trailing_double = split_shell_flags(r#""foo\"#).expect_err("trailing double-quoted backslash");
+    assert!(trailing_double.contains("backslash"), "unexpected error: {trailing_double}");
+  }
+
+  #[test]
+  fn pkg_parse_list_all_deduplicates_and_sorts() {
+    let items = parse_list_all("zeta Zeta package\n\nbeta  Beta first\nalpha\nbeta Beta second\nalpha Alpha later\n");
+    assert_eq!(
+      items,
+      vec![
+        PkgSummary {
+          name: "alpha".to_string(),
+          description: "Alpha later".to_string()
+        },
+        PkgSummary {
+          name: "beta".to_string(),
+          description: "Beta first".to_string()
+        },
+        PkgSummary {
+          name: "zeta".to_string(),
+          description: "Zeta package".to_string()
+        },
+      ]
+    );
+  }
+
+  #[test]
+  fn pkg_filter_packages_matches_name_and_description() {
+    let items = parse_list_all("alpha Alpha compression\nbeta Beta network\n");
+    let by_name: Vec<&str> = filter_packages(&items, "ALPHA").iter().map(|item| item.name.as_str()).collect();
+    assert_eq!(by_name, vec!["alpha"]);
+    let by_desc: Vec<&str> = filter_packages(&items, "NETWORK").iter().map(|item| item.name.as_str()).collect();
+    assert_eq!(by_desc, vec!["beta"]);
+    assert!(filter_packages(&items, "missing").is_empty());
+  }
+
+  #[test]
+  fn pkg_parse_requires_list_keeps_constraints() {
+    assert_eq!(
+      parse_requires_list("zlib >= 1.2\n\n foo = 2 \nbar < 3\r\n"),
+      vec!["zlib >= 1.2", "foo = 2", "bar < 3"]
+    );
+  }
+
+  #[test]
+  fn pkg_format_info_and_list() {
+    let info = PkgInfo {
+      name: "demo".to_string(),
+      version: "1.2.3".to_string(),
+      description: "Demo package".to_string(),
+      pc_path: Some("/tmp/demo.pc".to_string()),
+      cflags: "-I/inc".to_string(),
+      libs: "-L/lib -ldemo".to_string(),
+      requires: vec!["zlib >= 1.2".to_string()],
+      requires_private: Vec::new(),
+    };
+    assert_eq!(
+      format_pkg_info(&info),
+      "Name: demo\nVersion: 1.2.3\nDescription: Demo package\nPath: /tmp/demo.pc\nCflags: -I/inc\nLibs: -L/lib -ldemo\nRequires: zlib >= 1.2\nRequires.private: (none)"
+    );
+    let empty = PkgInfo {
+      name: "empty".to_string(),
+      version: "1.0".to_string(),
+      description: String::new(),
+      pc_path: None,
+      cflags: String::new(),
+      libs: String::new(),
+      requires: Vec::new(),
+      requires_private: Vec::new(),
+    };
+    assert_eq!(
+      format_pkg_info(&empty),
+      "Name: empty\nVersion: 1.0\nCflags: (none)\nLibs: (none)\nRequires: (none)\nRequires.private: (none)"
+    );
+    let list = vec![
+      PkgSummary {
+        name: "a".to_string(),
+        description: "short".to_string(),
+      },
+      PkgSummary {
+        name: "long".to_string(),
+        description: "Long".to_string(),
+      },
+      PkgSummary {
+        name: "bare".to_string(),
+        description: String::new(),
+      },
+    ];
+    assert_eq!(format_pkg_list(&list, false), "a     short\nlong  Long\nbare");
+    assert_eq!(format_pkg_list(&list, true), "a\nlong\nbare");
+  }
+}
