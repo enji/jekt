@@ -1,0 +1,326 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+
+use serde::Deserialize;
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct Manifest {
+  pub(crate) package: PackageConfig,
+  pub(crate) lib: Option<LibConfig>,
+  pub(crate) bin: Option<Vec<BinConfig>>,
+  pub(crate) example: Option<Vec<TargetEntryConfig>>,
+  pub(crate) test: Option<Vec<TargetEntryConfig>>,
+  pub(crate) build: Option<BuildConfig>,
+  pub(crate) toolchain: Option<ToolchainConfig>,
+  pub(crate) qt: Option<QtConfig>,
+  pub(crate) dependencies: Option<BTreeMap<String, DepValue>>,
+  #[serde(rename = "private-dependencies")]
+  pub(crate) private_dependencies: Option<BTreeMap<String, DepValue>>,
+  #[serde(rename = "workspace-dependencies")]
+  pub(crate) workspace_dependencies: Option<BTreeMap<String, DepValue>>,
+  #[serde(rename = "dev-dependencies")]
+  pub(crate) dev_dependencies: Option<BTreeMap<String, DepValue>>,
+  pub(crate) features: Option<BTreeMap<String, Vec<String>>>,
+  pub(crate) profile: Option<BTreeMap<String, ProfileConfig>>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct PackageConfig {
+  pub(crate) name: String,
+  #[serde(default = "default_version")]
+  pub(crate) version: String,
+  #[serde(default = "default_std")]
+  pub(crate) std: String,
+  #[serde(rename = "c-std", default = "default_c_std")]
+  pub(crate) c_std: String,
+  pub(crate) description: Option<String>,
+  #[allow(dead_code)]
+  pub(crate) license: Option<String>,
+  #[allow(dead_code)]
+  pub(crate) authors: Option<Vec<String>>,
+  #[serde(rename = "default-run")]
+  pub(crate) default_run: Option<String>,
+}
+
+pub(crate) fn default_version() -> String {
+  "0.1.0".to_string()
+}
+
+pub(crate) fn default_std() -> String {
+  "c++23".to_string()
+}
+
+pub(crate) fn default_c_std() -> String {
+  "c17".to_string()
+}
+
+#[derive(Debug, Deserialize, Default, Clone)]
+pub(crate) struct LibConfig {
+  pub(crate) name: Option<String>,
+  #[serde(default = "default_lib_kind")]
+  pub(crate) kind: String, // "static" | "shared" | "header-only"
+  #[serde(rename = "export-pc", default = "default_true")]
+  pub(crate) export_pc: bool,
+}
+
+pub(crate) fn default_lib_kind() -> String {
+  "static".to_string()
+}
+
+pub(crate) fn default_true() -> bool {
+  true
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub(crate) struct BinConfig {
+  pub(crate) name: String,
+  pub(crate) path: String,
+  #[serde(default)]
+  pub(crate) cflags: Vec<String>,
+  #[serde(default)]
+  pub(crate) cxxflags: Vec<String>,
+  #[serde(default)]
+  pub(crate) ldflags: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub(crate) struct TargetEntryConfig {
+  pub(crate) name: String,
+  pub(crate) path: String,
+}
+
+#[derive(Debug, Deserialize, Default, Clone)]
+pub(crate) struct BuildConfig {
+  #[serde(default)]
+  pub(crate) werror: bool,
+  #[serde(default)]
+  pub(crate) pedantic: bool,
+  #[serde(default)]
+  pub(crate) cflags: Vec<String>,
+  #[serde(default)]
+  pub(crate) cxxflags: Vec<String>,
+  #[serde(default)]
+  pub(crate) ldflags: Vec<String>,
+  #[serde(default)]
+  pub(crate) defines: BTreeMap<String, String>,
+  #[serde(rename = "include-dirs", default)]
+  pub(crate) include_dirs: Vec<String>,
+  #[serde(default)]
+  pub(crate) exclude: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, Default, Clone)]
+pub(crate) struct ToolchainConfig {
+  pub(crate) cc: Option<String>,
+  pub(crate) cxx: Option<String>,
+  pub(crate) ar: Option<String>,
+  pub(crate) linker: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub(crate) struct QtConfig {
+  #[serde(default = "default_true")]
+  pub(crate) enabled: bool,
+  #[serde(default = "default_qt_version")]
+  pub(crate) version: String, // "6" or "5"
+  #[serde(default = "default_qt_modules")]
+  pub(crate) modules: Vec<String>,
+}
+
+pub(crate) fn default_qt_version() -> String {
+  "6".to_string()
+}
+
+pub(crate) fn default_qt_modules() -> Vec<String> {
+  vec!["Widgets".to_string()]
+}
+
+#[derive(Debug, Deserialize, Clone)]
+#[serde(untagged)]
+pub(crate) enum DepValue {
+  Simple(String),
+  Detailed(DepDetail),
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub(crate) struct DepDetail {
+  pub(crate) version: Option<String>,
+  #[serde(default)]
+  pub(crate) modules: Vec<String>,
+  #[serde(default)]
+  pub(crate) optional: bool,
+  pub(crate) path: Option<String>,
+  #[serde(default = "default_true")]
+  pub(crate) pkgconf: bool,
+  #[serde(default)]
+  pub(crate) cflags: Vec<String>,
+  #[serde(default)]
+  pub(crate) libs: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+#[serde(untagged)]
+pub(crate) enum OptLevel {
+  Num(u8),
+  Str(String),
+}
+
+impl OptLevel {
+  pub(crate) fn as_flag(&self) -> String {
+    match self {
+      OptLevel::Num(n) => format!("-O{n}"),
+      OptLevel::Str(s) => format!("-O{s}"),
+    }
+  }
+}
+
+#[derive(Debug, Deserialize, Clone)]
+#[serde(untagged)]
+pub(crate) enum LtoSetting {
+  Bool(bool),
+  Mode(String),
+}
+
+impl LtoSetting {
+  pub(crate) fn is_enabled(&self) -> bool {
+    match self {
+      LtoSetting::Bool(value) => *value,
+      LtoSetting::Mode(mode) => mode != "off" && mode != "false",
+    }
+  }
+
+  pub(crate) fn as_flag(&self, is_clang: bool) -> Option<String> {
+    match self {
+      LtoSetting::Bool(true) => Some("-flto".to_string()),
+      LtoSetting::Bool(false) => None,
+      LtoSetting::Mode(m) if m == "off" || m == "false" => None,
+      LtoSetting::Mode(m) if m == "thin" => Some(if is_clang { "-flto=thin" } else { "-flto" }.to_string()),
+      LtoSetting::Mode(m) if m == "auto" => Some(if is_clang { "-flto" } else { "-flto=auto" }.to_string()),
+      LtoSetting::Mode(_) => Some("-flto".to_string()),
+    }
+  }
+}
+
+#[derive(Debug, Deserialize, Clone, Default)]
+pub(crate) struct ProfileConfig {
+  #[serde(rename = "opt-level")]
+  pub(crate) opt_level: Option<OptLevel>,
+  pub(crate) debug: Option<bool>,
+  #[serde(default)]
+  pub(crate) sanitizers: Vec<String>,
+  pub(crate) lto: Option<LtoSetting>,
+  #[serde(default)]
+  pub(crate) strip: bool,
+  #[serde(default)]
+  pub(crate) rpath: bool,
+  #[serde(default)]
+  pub(crate) defines: Vec<String>,
+  #[serde(default)]
+  pub(crate) cflags: Vec<String>,
+  #[serde(default)]
+  pub(crate) cxxflags: Vec<String>,
+  #[serde(default)]
+  pub(crate) ldflags: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct DepSpec {
+  pub(crate) name: String,
+  pub(crate) version: Option<String>,
+  pub(crate) modules: Vec<String>,
+  pub(crate) optional: bool,
+  pub(crate) path: Option<String>,
+  pub(crate) use_pkgconf: bool,
+  pub(crate) extra_cflags: Vec<String>,
+  pub(crate) extra_libs: Vec<String>,
+}
+
+pub(crate) fn read_manifest_excludes(project_dir: &Path) -> Vec<String> {
+  let Ok(raw) = fs::read_to_string(project_dir.join("Jekt.toml")) else {
+    return Vec::new();
+  };
+  toml::from_str::<Manifest>(&raw).ok().and_then(|m| m.build).map(|b| b.exclude).unwrap_or_default()
+}
+
+pub(crate) fn load_manifest(project_dir: &Path) -> Result<Manifest, String> {
+  let raw = fs::read_to_string(project_dir.join("Jekt.toml")).map_err(|e| format!("Failed to read Jekt.toml: {e}"))?;
+  toml::from_str(&raw).map_err(|e| format!("Failed to parse Jekt.toml: {e}"))
+}
+
+pub(crate) fn translate_version_req(req: Option<&str>) -> Vec<String> {
+  let Some(req) = req else {
+    return Vec::new();
+  };
+  let mut clauses = Vec::new();
+  for part in req.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(ver) = part.strip_prefix('^') {
+      let ver = ver.trim();
+      let nums: Vec<u64> = ver.split(['.', '-']).filter_map(|n| n.parse::<u64>().ok()).collect();
+      if let Some(&major) = nums.first() {
+        let minor = nums.get(1).copied().unwrap_or(0);
+        clauses.push(format!(">= {ver}"));
+        if major > 0 {
+          clauses.push(format!("< {}.0.0", major + 1));
+        } else {
+          clauses.push(format!("< 0.{}.0", minor + 1));
+        }
+      }
+    } else if let Some(rest) = part.strip_prefix(">=") {
+      clauses.push(format!(">= {}", rest.trim()));
+    } else if let Some(rest) = part.strip_prefix("<=") {
+      clauses.push(format!("<= {}", rest.trim()));
+    } else if let Some(rest) = part.strip_prefix('>') {
+      clauses.push(format!("> {}", rest.trim()));
+    } else if let Some(rest) = part.strip_prefix('<') {
+      clauses.push(format!("< {}", rest.trim()));
+    } else if let Some(rest) = part.strip_prefix('=') {
+      clauses.push(format!("= {}", rest.trim()));
+    } else {
+      clauses.push(format!("= {part}"));
+    }
+  }
+  clauses
+}
+
+pub(crate) fn parse_dep_map(raw: Option<BTreeMap<String, DepValue>>) -> BTreeMap<String, DepSpec> {
+  let mut out = BTreeMap::new();
+  let Some(map) = raw else {
+    return out;
+  };
+  for (name, val) in map {
+    match val {
+      DepValue::Simple(ver) => {
+        out.insert(
+          name.clone(),
+          DepSpec {
+            name,
+            version: Some(ver),
+            modules: Vec::new(),
+            optional: false,
+            path: None,
+            use_pkgconf: true,
+            extra_cflags: Vec::new(),
+            extra_libs: Vec::new(),
+          },
+        );
+      }
+      DepValue::Detailed(d) => {
+        out.insert(
+          name.clone(),
+          DepSpec {
+            name,
+            version: d.version,
+            modules: d.modules,
+            optional: d.optional,
+            path: d.path,
+            use_pkgconf: d.pkgconf,
+            extra_cflags: d.cflags,
+            extra_libs: d.libs,
+          },
+        );
+      }
+    }
+  }
+  out
+}
