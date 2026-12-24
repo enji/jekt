@@ -491,13 +491,13 @@ fn item8_inline_moc_graph_and_fingerprint() {
       .position(|line| line.contains(source_name) && line.contains(": cxx_compile"))
       .unwrap_or_else(|| panic!("missing compile edge for {source_name}"));
     assert!(
-      lines[edge_index].contains(" || "),
-      "missing order-only dep for {source_name}: {}",
+      lines[edge_index].contains(&format!(" | {}", moc_path.display())),
+      "missing implicit moc dep for {source_name}: {}",
       lines[edge_index]
     );
     assert!(
       lines[edge_index].contains(&moc_path.display().to_string()),
-      "missing order-only moc dep for {source_name}: {}",
+      "missing moc dep for {source_name}: {}",
       lines[edge_index]
     );
     let include_line = lines.get(edge_index + 1).expect("compile edge missing includes override");

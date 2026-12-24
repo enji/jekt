@@ -236,10 +236,18 @@ pub(crate) fn scan_project_files(project_dir: &Path, excludes: &[String]) -> Pro
 
   // 4. Scan examples/
   let dummy_target = project_dir.join("target").join("dev");
-  files.example_sources = discover_example_targets(project_dir, &dummy_target, excludes)
+  let example_sources: Vec<PathBuf> = discover_example_targets(project_dir, &dummy_target, excludes)
     .into_iter()
     .map(|(_, src, _)| src)
     .collect();
+  for src in &example_sources {
+    if is_cpp_file(src)
+      && let Some(included) = crate::qt::detect_inline_moc(src)
+    {
+      files.moc_inline.push((src.clone(), included));
+    }
+  }
+  files.example_sources = example_sources;
 
   // 5. Scan tests/
   let tests_dir = project_dir.join("tests");
@@ -248,6 +256,11 @@ pub(crate) fn scan_project_files(project_dir: &Path, excludes: &[String]) -> Pro
       let p = entry.path();
       if p.is_file() && has_ext(p, SOURCE_EXTS) {
         files.test_sources.push(p.to_path_buf());
+        if is_cpp_file(p)
+          && let Some(included) = crate::qt::detect_inline_moc(p)
+        {
+          files.moc_inline.push((p.to_path_buf(), included));
+        }
       }
     }
   }
@@ -394,6 +407,7 @@ pub(crate) fn compute_state_fingerprint(
 
 #[cfg(test)]
 mod tests {
+  use std::collections::HashSet;
   use std::fs;
   use std::path::{Path, PathBuf};
 
@@ -534,5 +548,79 @@ mod tests {
       Path::new("/other/src/a.cc"),
       &["**".to_string()]
     ));
+  }
+
+  #[test]
+  fn scan_project_files_detects_inline_moc_in_examples_and_tests() {
+    let tmp = TempDir::new("qt-inline-scan");
+    let root = tmp.path();
+    write_file(
+      &root.join("examples/demo.cpp"),
+      "class D { Q_OBJECT };\n#include \"demo.moc\"\n",
+    );
+    write_file(
+      &root.join("examples/sub_demo/main.cpp"),
+      "class S { Q_OBJECT };\n#include \"main.moc\"\n",
+    );
+    write_file(&root.join("examples/ignore.c"), "Q_OBJECT\n#include \"ignore.moc\"\n");
+    write_file(
+      &root.join("tests/qt_test.cpp"),
+      "class T { Q_OBJECT };\n#include \"qt_test.moc\"\n",
+    );
+    write_file(
+      &root.join("tests/sub/nested.cpp"),
+      "class N { Q_OBJECT };\n#include \"nested.moc\"\n",
+    );
+    write_file(&root.join("tests/ignore.c"), "Q_OBJECT\n#include \"ignore.moc\"\n");
+
+    let files = scan_project_files(root, &[]);
+    assert_eq!(
+      files.moc_inline,
+      vec![
+        (root.join("examples/demo.cpp"), "demo.moc".to_string()),
+        (root.join("examples/sub_demo/main.cpp"), "main.moc".to_string()),
+        (root.join("tests/qt_test.cpp"), "qt_test.moc".to_string()),
+        (root.join("tests/sub/nested.cpp"), "nested.moc".to_string()),
+      ]
+    );
+    assert!(files.moc_inline.windows(2).all(|pair| pair[0].0 < pair[1].0));
+  }
+
+  #[test]
+  fn compute_state_fingerprint_tracks_inline_moc_in_examples_and_tests() {
+    let tmp = TempDir::new("qt-inline-fp");
+    let root = tmp.path();
+    write_file(&root.join("Jekt.toml"), "[package]\nname = \"fp\"\nversion = \"0.1.0\"\n");
+    let cfg = ResolvedBuildConfig {
+      profile: "dev".to_string(),
+      features: Vec::new(),
+      no_default_features: false,
+      force_regen: false,
+      pkgconf_bin: "pkgconf".to_string(),
+      cli_cc: None,
+      cli_cxx: None,
+    };
+    let fingerprint = || {
+      let mut visited = HashSet::new();
+      compute_state_fingerprint(root, &cfg, &mut visited).expect("compute fingerprint")
+    };
+
+    let example = root.join("examples/demo.cpp");
+    write_file(&example, "#include \"demo.moc\"\n");
+    let example_without_macro = fingerprint();
+    write_file(&example, "class D { Q_OBJECT };\n#include \"demo.moc\"\n");
+    let example_with_macro = fingerprint();
+    assert_ne!(example_without_macro, example_with_macro);
+    write_file(&example, "#include \"demo.moc\"\n");
+    assert_eq!(fingerprint(), example_without_macro);
+
+    let test = root.join("tests/qt_test.cpp");
+    write_file(&test, "class T { Q_OBJECT };\n");
+    let test_without_include = fingerprint();
+    write_file(&test, "class T { Q_OBJECT };\n#include \"qt_test.moc\"\n");
+    let test_with_include = fingerprint();
+    assert_ne!(test_without_include, test_with_include);
+    write_file(&test, "class T { Q_OBJECT };\n");
+    assert_eq!(fingerprint(), test_without_include);
   }
 }

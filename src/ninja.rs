@@ -45,9 +45,14 @@ pub(crate) fn format_ninja_shell_flags(tokens: &[String]) -> String {
     .join(" ")
 }
 
-pub(crate) fn append_order_only_dep(order_dep: &str, extra: &Path) -> String {
-  let extra = escape_ninja(&extra.display().to_string());
-  if order_dep.is_empty() { format!(" || {extra}") } else { format!("{order_dep} {extra}") }
+pub(crate) fn format_compile_deps(implicit_dep: Option<&Path>, order_dep: &str) -> String {
+  let mut result = String::new();
+  if let Some(dep) = implicit_dep {
+    result.push_str(" | ");
+    result.push_str(&escape_ninja(&dep.display().to_string()));
+  }
+  result.push_str(order_dep);
+  result
 }
 
 pub(crate) fn compiler_is_clang(bin: &str) -> bool {
@@ -689,10 +694,7 @@ pub(crate) fn generate_project_inner(
     let rule = compile_rule_for(src);
     let src_key = fs::canonicalize(src).unwrap_or_else(|_| src.clone());
     let inline_moc = inline_moc_info.get(&src_key);
-    let order_dep = match inline_moc {
-      Some((moc_out, _)) => append_order_only_dep(&ui_order_dep, moc_out),
-      None => ui_order_dep.clone(),
-    };
+    let order_dep = format_compile_deps(inline_moc.map(|(moc_out, _)| moc_out.as_path()), &ui_order_dep);
     ninja.push(format!(
       "build {}: {rule} {}{order_dep}",
       escape_ninja(&obj.display().to_string()),
@@ -764,10 +766,7 @@ pub(crate) fn generate_project_inner(
     let bin_uses_cxx = shared_has_cxx || is_cpp_file(&b_src);
     let b_src_key = fs::canonicalize(&b_src).unwrap_or_else(|_| b_src.clone());
     let inline_moc = inline_moc_info.get(&b_src_key);
-    let order_dep = match inline_moc {
-      Some((moc_out, _)) => append_order_only_dep(&ui_order_dep, moc_out),
-      None => ui_order_dep.clone(),
-    };
+    let order_dep = format_compile_deps(inline_moc.map(|(moc_out, _)| moc_out.as_path()), &ui_order_dep);
 
     ninja.push(format!(
       "build {}: {crule} {}{order_dep}",
@@ -831,13 +830,23 @@ pub(crate) fn generate_project_inner(
     let ex_obj = obj_dir.join(rel.with_extension("o"));
     let crule = compile_rule_for(&ex_src);
     let ex_uses_cxx = shared_has_cxx || is_cpp_file(&ex_src);
+    let ex_src_key = fs::canonicalize(&ex_src).unwrap_or_else(|_| ex_src.clone());
+    let inline_moc = inline_moc_info.get(&ex_src_key);
+    let order_dep = format_compile_deps(inline_moc.map(|(moc_out, _)| moc_out.as_path()), &ui_order_dep);
 
     ninja.push(format!(
-      "build {}: {crule} {}{ui_order_dep}",
+      "build {}: {crule} {}{order_dep}",
       escape_ninja(&ex_obj.display().to_string()),
       escape_ninja(&ex_src.display().to_string())
     ));
-    ninja.push(format!("  includes = {}", format_ninja_shell_flags(&dev_includes)));
+    if let Some((_, moc_dir)) = inline_moc {
+      let mut merged_includes = dev_includes.clone();
+      merged_includes.push(format!("-I{}", moc_dir.display()));
+      let merged_includes = dedup_preserve_order(merged_includes);
+      ninja.push(format!("  includes = {}", format_ninja_shell_flags(&merged_includes)));
+    } else {
+      ninja.push(format!("  includes = {}", format_ninja_shell_flags(&dev_includes)));
+    }
 
     let mut link_inputs = vec![escape_ninja(&ex_obj.display().to_string())];
     if has_built_lib {
@@ -874,13 +883,23 @@ pub(crate) fn generate_project_inner(
     let t_obj = obj_dir.join(rel.with_extension("o"));
     let crule = compile_rule_for(&t_src);
     let test_uses_cxx = shared_has_cxx || is_cpp_file(&t_src);
+    let t_src_key = fs::canonicalize(&t_src).unwrap_or_else(|_| t_src.clone());
+    let inline_moc = inline_moc_info.get(&t_src_key);
+    let order_dep = format_compile_deps(inline_moc.map(|(moc_out, _)| moc_out.as_path()), &ui_order_dep);
 
     ninja.push(format!(
-      "build {}: {crule} {}{ui_order_dep}",
+      "build {}: {crule} {}{order_dep}",
       escape_ninja(&t_obj.display().to_string()),
       escape_ninja(&t_src.display().to_string())
     ));
-    ninja.push(format!("  includes = {}", format_ninja_shell_flags(&dev_includes)));
+    if let Some((_, moc_dir)) = inline_moc {
+      let mut merged_includes = dev_includes.clone();
+      merged_includes.push(format!("-I{}", moc_dir.display()));
+      let merged_includes = dedup_preserve_order(merged_includes);
+      ninja.push(format!("  includes = {}", format_ninja_shell_flags(&merged_includes)));
+    } else {
+      ninja.push(format!("  includes = {}", format_ninja_shell_flags(&dev_includes)));
+    }
 
     let mut link_inputs = vec![escape_ninja(&t_obj.display().to_string())];
     if has_built_lib {
@@ -1015,6 +1034,19 @@ mod tests {
       fs::create_dir_all(parent).expect("create parent dir");
     }
     fs::write(path, contents).expect("write temp file");
+  }
+
+  fn write_file_with_mode(path: &Path, contents: &str, mode: u32) {
+    write_file(path, contents);
+    #[cfg(unix)]
+    {
+      use std::os::unix::fs::PermissionsExt;
+      fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("set permissions");
+    }
+    #[cfg(not(unix))]
+    {
+      let _ = mode;
+    }
   }
 
   fn minimal_manifest(extra: &str) -> String {
@@ -1174,6 +1206,107 @@ mod tests {
       assert!(
         formatted.starts_with('\'') && formatted.ends_with('\''),
         "token {token:?} was not quoted: {formatted}"
+      );
+    }
+  }
+
+  #[test]
+  fn format_compile_deps_orders_implicit_before_order_only() {
+    let moc = Path::new("/tmp/demo.moc");
+    let ui = " || /tmp/ui_ui.h";
+    assert_eq!(format_compile_deps(None, ""), "");
+    assert_eq!(format_compile_deps(Some(moc), ""), " | /tmp/demo.moc");
+    assert_eq!(format_compile_deps(None, ui), " || /tmp/ui_ui.h");
+    assert_eq!(format_compile_deps(Some(moc), ui), " | /tmp/demo.moc || /tmp/ui_ui.h");
+  }
+
+  #[test]
+  fn examples_and_tests_inline_moc_edges_use_dev_includes_and_implicit_deps() {
+    let tmp = TempDir::new("qt-inline-edges");
+    let project = tmp.path().join("project");
+    let tools = tmp.path().join("tools");
+    fs::create_dir_all(&tools).expect("create tools dir");
+    for tool in ["moc", "uic", "rcc"] {
+      write_file_with_mode(&tools.join(tool), "#!/bin/sh\nexit 0\n", 0o755);
+    }
+    let fake = tmp.path().join("fake-pkgconf");
+    write_file_with_mode(
+      &fake,
+      &format!(
+        "#!/bin/sh\ncase \"$1\" in\n  --variable=*) echo '{}'; exit 0 ;;\n  --cflags)\n    case \"$*\" in\n      *devpkg*) echo '-DDEV_PKG_FLAG' ;;\n      *) echo '-DQT_PKG_FLAG' ;;\n    esac\n    exit 0 ;;\n  --libs) exit 0 ;;\n  *) exit 0 ;;\nesac\n",
+        tools.display()
+      ),
+      0o755,
+    );
+    write_file(
+      &project.join("Jekt.toml"),
+      r#"[package]
+name = "qtdev"
+version = "0.1.0"
+std = "c++17"
+c-std = "c17"
+
+[qt]
+enabled = true
+version = "6"
+modules = ["Core"]
+
+[dev-dependencies]
+devpkg = ">= 1.0"
+"#,
+    );
+    write_file(
+      &project.join("examples/demo.cpp"),
+      "class D { Q_OBJECT };\n#include \"demo.moc\"\n",
+    );
+    write_file(
+      &project.join("examples/sub_demo/main.cpp"),
+      "class S { Q_OBJECT };\n#include \"main.moc\"\n",
+    );
+    write_file(
+      &project.join("tests/unit_test.cpp"),
+      "class T { Q_OBJECT };\n#include \"unit_test.moc\"\n",
+    );
+
+    let mut cfg = test_cfg("dev");
+    cfg.pkgconf_bin = fake.to_string_lossy().into_owned();
+    let generated = generate_with_cfg(&project, &cfg).expect("generate Qt example/test edges");
+    let ninja = fs::read_to_string(&generated.ninja_path).expect("read build.ninja");
+    let global_includes = ninja.lines().find(|line| line.starts_with("includes = ")).expect("global includes variable");
+    assert!(global_includes.contains("-DQT_PKG_FLAG"), "{global_includes}");
+    assert!(!global_includes.contains("-DDEV_PKG_FLAG"), "{global_includes}");
+    assert!(!global_includes.contains("moc_inline"), "{global_includes}");
+
+    let project_canon = fs::canonicalize(&project).expect("canonical project");
+    let lines: Vec<&str> = ninja.lines().collect();
+    for (source_rel, moc_rel) in [
+      ("examples/demo.cpp", "examples_demo/demo.moc"),
+      ("examples/sub_demo/main.cpp", "examples_sub_demo_main/main.moc"),
+      ("tests/unit_test.cpp", "tests_unit_test/unit_test.moc"),
+    ] {
+      let moc_out = project_canon.join("target/dev/qt/moc_inline").join(moc_rel);
+      let moc_dir = moc_out.parent().expect("moc parent");
+      let edge_index = lines
+        .iter()
+        .position(|line| line.contains(source_rel) && line.contains(": cxx_compile"))
+        .unwrap_or_else(|| panic!("missing compile edge for {source_rel}:\n{ninja}"));
+      assert!(
+        lines[edge_index].contains(&format!(" | {}", moc_out.display())),
+        "missing implicit moc dep for {source_rel}: {}",
+        lines[edge_index]
+      );
+      let include_line = lines.get(edge_index + 1).expect("compile edge missing includes override");
+      assert!(
+        include_line.starts_with("  includes = "),
+        "unexpected include line: {include_line}"
+      );
+      assert!(
+        include_line.contains("-DDEV_PKG_FLAG"),
+        "missing dev include for {source_rel}: {include_line}"
+      );
+      assert!(
+        include_line.contains(&format!("-I{}", moc_dir.display())),
+        "missing moc include for {source_rel}: {include_line}"
       );
     }
   }
