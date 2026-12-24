@@ -305,14 +305,14 @@ pub(crate) fn discover_example_targets(
       if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
         found.insert(stem.to_string(), p);
       }
-    } else if p.is_dir() {
-      if let Some(dir_name) = p.file_name().and_then(|s| s.to_str()) {
-        for ext in SOURCE_EXTS {
-          let main_candidate = p.join(format!("main.{ext}"));
-          if main_candidate.is_file() && !is_path_excluded(project_dir, &main_candidate, excludes) {
-            found.entry(dir_name.to_string()).or_insert(main_candidate);
-            break;
-          }
+    } else if p.is_dir()
+      && let Some(dir_name) = p.file_name().and_then(|s| s.to_str())
+    {
+      for ext in SOURCE_EXTS {
+        let main_candidate = p.join(format!("main.{ext}"));
+        if main_candidate.is_file() && !is_path_excluded(project_dir, &main_candidate, excludes) {
+          found.entry(dir_name.to_string()).or_insert(main_candidate);
+          break;
         }
       }
     }
@@ -539,14 +539,14 @@ pub(crate) fn compute_state_fingerprint(
     files.example_sources.hash(hasher);
     files.test_sources.hash(hasher);
 
-    if let Some(manifest) = manifest_opt {
-      if let Some(ws) = manifest.workspace_dependencies {
-        for dep in ws.values() {
-          if let DepValue::Detailed(detail) = dep {
-            if let Some(rel_path) = &detail.path {
-              hash_project_tree(&canon.join(rel_path), hasher, visited)?;
-            }
-          }
+    if let Some(manifest) = manifest_opt
+      && let Some(ws) = manifest.workspace_dependencies
+    {
+      for dep in ws.values() {
+        if let DepValue::Detailed(detail) = dep
+          && let Some(rel_path) = &detail.path
+        {
+          hash_project_tree(&canon.join(rel_path), hasher, visited)?;
         }
       }
     }

@@ -196,10 +196,10 @@ pub(crate) fn generate_project_inner(
   // Resolve feature graph
   let features_map = manifest.features.clone().unwrap_or_default();
   let mut queue = Vec::new();
-  if !cfg.no_default_features {
-    if let Some(defs) = features_map.get("default") {
-      queue.extend(defs.clone());
-    }
+  if !cfg.no_default_features
+    && let Some(defs) = features_map.get("default")
+  {
+    queue.extend(defs.clone());
   }
   queue.extend(cfg.features.clone());
 
@@ -240,21 +240,21 @@ pub(crate) fn generate_project_inner(
     }
   });
 
-  if let Some(ref qt) = qt_cfg {
-    if qt.enabled {
-      for module in &qt.modules {
-        let pkg_id = format!("Qt{}{}", qt.version, module);
-        pub_deps.entry(pkg_id.clone()).or_insert_with(|| DepSpec {
-          name: pkg_id,
-          version: None,
-          modules: Vec::new(),
-          optional: false,
-          path: None,
-          use_pkgconf: true,
-          extra_cflags: Vec::new(),
-          extra_libs: Vec::new(),
-        });
-      }
+  if let Some(qt) = &qt_cfg
+    && qt.enabled
+  {
+    for module in &qt.modules {
+      let pkg_id = format!("Qt{}{}", qt.version, module);
+      pub_deps.entry(pkg_id.clone()).or_insert_with(|| DepSpec {
+        name: pkg_id,
+        version: None,
+        modules: Vec::new(),
+        optional: false,
+        path: None,
+        use_pkgconf: true,
+        extra_cflags: Vec::new(),
+        extra_libs: Vec::new(),
+      });
     }
   }
 
@@ -703,10 +703,10 @@ pub(crate) fn generate_project_inner(
   let mut shared_src_objs = Vec::new();
   let mut shared_has_cxx = qt_tools.is_some() || ws_uses_cxx;
   for src in &files.src_sources {
-    if let Ok(canon) = fs::canonicalize(src) {
-      if bin_entry_set.contains(&canon) {
-        continue;
-      }
+    if let Ok(canon) = fs::canonicalize(src)
+      && bin_entry_set.contains(&canon)
+    {
+      continue;
     }
     if is_cpp_file(src) {
       shared_has_cxx = true;
@@ -751,30 +751,30 @@ pub(crate) fn generate_project_inner(
     lib_objs.extend(shared_src_objs.clone());
     lib_objs.extend(extra_qt_objs.clone());
 
-    if let Some(ref lib_out) = lib_output {
-      if !lib_objs.is_empty() {
-        let objs_str: Vec<String> = lib_objs.iter().map(|p| escape_ninja(&p.display().to_string())).collect();
+    if let Some(lib_out) = &lib_output
+      && !lib_objs.is_empty()
+    {
+      let objs_str: Vec<String> = lib_objs.iter().map(|p| escape_ninja(&p.display().to_string())).collect();
 
-        if lib_kind == "static" {
-          ninja.push(format!(
-            "build {}: archive_static {}{ws_order_dep}",
-            escape_ninja(&lib_out.display().to_string()),
-            objs_str.join(" ")
-          ));
-        } else {
-          let so_libs = dedup_preserve_order(pub_flags.iter().chain(priv_flags.iter()).flat_map(|f| f.libs.clone()).collect());
-          let lrule = link_rule_for(shared_has_cxx);
-          ninja.push(format!(
-            "build {}: {lrule} {}{ws_order_dep}",
-            escape_ninja(&lib_out.display().to_string()),
-            objs_str.join(" ")
-          ));
-          ninja.push(format!("  ldflags = {} -shared", format_ninja_shell_flags(&ldflags)));
-          ninja.push(format!("  libs = {}", format_ninja_shell_flags(&so_libs)));
-        }
-        default_targets.push(escape_ninja(&lib_out.display().to_string()));
-        ninja.push(String::new());
+      if lib_kind == "static" {
+        ninja.push(format!(
+          "build {}: archive_static {}{ws_order_dep}",
+          escape_ninja(&lib_out.display().to_string()),
+          objs_str.join(" ")
+        ));
+      } else {
+        let so_libs = dedup_preserve_order(pub_flags.iter().chain(priv_flags.iter()).flat_map(|f| f.libs.clone()).collect());
+        let lrule = link_rule_for(shared_has_cxx);
+        ninja.push(format!(
+          "build {}: {lrule} {}{ws_order_dep}",
+          escape_ninja(&lib_out.display().to_string()),
+          objs_str.join(" ")
+        ));
+        ninja.push(format!("  ldflags = {} -shared", format_ninja_shell_flags(&ldflags)));
+        ninja.push(format!("  libs = {}", format_ninja_shell_flags(&so_libs)));
       }
+      default_targets.push(escape_ninja(&lib_out.display().to_string()));
+      ninja.push(String::new());
     }
   }
 
@@ -984,10 +984,10 @@ pub(crate) fn sync_compile_commands(
   let root_link = root_dir.join("compile_commands.json");
   let rel_target = PathBuf::from("target").join(profile).join("compile_commands.json");
 
-  if let Ok(meta) = fs::symlink_metadata(&root_link) {
-    if meta.file_type().is_symlink() || meta.is_file() {
-      fs::remove_file(&root_link).map_err(|e| format!("Failed to replace existing compile_commands.json at root: {e}"))?;
-    }
+  if let Ok(meta) = fs::symlink_metadata(&root_link)
+    && (meta.file_type().is_symlink() || meta.is_file())
+  {
+    fs::remove_file(&root_link).map_err(|e| format!("Failed to replace existing compile_commands.json at root: {e}"))?;
   }
 
   #[cfg(unix)]

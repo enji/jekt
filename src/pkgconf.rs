@@ -134,10 +134,10 @@ pub(crate) struct PkgConfResolver {
 impl PkgConfResolver {
   pub(crate) fn pkg_config_path_env(&self) -> String {
     let mut parts: Vec<String> = self.extra_pc_dirs.iter().map(|p| p.display().to_string()).collect();
-    if let Ok(existing) = env::var("PKG_CONFIG_PATH") {
-      if !existing.is_empty() {
-        parts.push(existing);
-      }
+    if let Ok(existing) = env::var("PKG_CONFIG_PATH")
+      && !existing.is_empty()
+    {
+      parts.push(existing);
     }
     parts.join(":")
   }
