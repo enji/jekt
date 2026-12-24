@@ -82,7 +82,7 @@ jekt run --bin tool -- --flag value
 cargo test
 ```
 
-The repository contains 16 unit tests in `src/main.rs` and 12 integration tests across `tests/section5_items.rs` and `tests/items_7_9.rs`.
+The repository contains 16 unit tests in `src/main.rs` and 13 integration tests (`7` in `tests/section5_items.rs`, `6` in `tests/items_7_9.rs`).
 
 - Integration tests create isolated temporary directories and clean them with `Drop` guards.
 - Checks that depend on external tools (`gcc`/`g++`, `ninja`, `readelf`, `pkgconf`, Qt tools) print an explicit `SKIP` reason instead of passing silently.

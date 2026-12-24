@@ -21,7 +21,7 @@ src/scanner.rs              # extensions, glob excludes, scanning, targets, Qt/.
 src/pkgconf.rs              # pkgconf resolution, shell tokenizer, PATH/tool lookup, .pc writer
 src/ninja.rs                # Ninja generation, LTO/ar, quoting/escaping, compdb sync
 src/main.rs                 # mod declarations, main/run orchestration, unit tests
-tests/section5_items.rs     # 6 integration tests for items 1-6
+tests/section5_items.rs     # 7 integration tests (items 1-6, Clang ThinLTO)
 tests/items_7_9.rs          # 6 integration tests for items 7-9
 AGENTS.md                   # agent guidelines
 README.md                   # project overview and quickstart
@@ -29,7 +29,7 @@ spec/manifest.md            # Jekt.toml schema reference
 spec/build-pipeline.md      # build/scanner/Qt/regeneration behavior
 ```
 
-- **Tests:** 16 unit tests in `src/main.rs` + 12 integration tests across `tests/section5_items.rs` and `tests/items_7_9.rs`.
+- **Tests:** 16 unit tests in `src/main.rs` + 13 integration tests (`7` in `tests/section5_items.rs`, `6` in `tests/items_7_9.rs`).
 - **Crates:** `clap` (4.5, `derive`), `serde` (1.0, `derive`), `toml` (0.8), `walkdir` (2.5).
 - **Runtime prerequisites:** `ninja`, `pkgconf` (or pass `--pkgconf pkg-config`), `gcc`/`g++` (or `clang`/`clang++`), `ar`; Qt5/Qt6 `moc`/`uic`/`rcc` for Qt projects.
 
@@ -63,7 +63,6 @@ spec/build-pipeline.md      # build/scanner/Qt/regeneration behavior
 
 - Section 5 items 1–10 from the previous baseline are resolved: LTO/`ar` handling, `$ORIGIN` escaping, `regenerate_ninja` forwarding, cache-hit target fallbacks, workspace cycle/diamond handling, flag tokenization/quoting and glob excludes, inline Qt `.moc` support, pure-Rust Qt tool lookup, and automated unit/integration tests.
 - Inline Qt `.moc` detection covers C++ sources under `src/` with an exact `#include "<stem>.moc"` only. `examples/`, `tests/`, and header-generated `#include "moc_<stem>.cpp"` patterns are out of scope.
-- The live Clang `-flto=thin` + `llvm-ar` path is implemented and unit-tested at the flag-selection level, but is not exercised by the current GCC-focused smoke/integration tests. Clang binaries (`clang`, `clang++`, `llvm-ar`) are present locally, so live validation remains optional.
 - Optional future work: `jekt clean`, `jekt install`, `jekt add`/`remove`, `Jekt.lock`, C++20 modules (`dyndep`), and Windows/MSVC adapter layer.
 - Baseline: `cargo clippy --all-targets` reports 9 existing `collapsible_if` warnings across `src/ninja.rs`, `src/pkgconf.rs`, and `src/scanner.rs`; do not treat them as regressions.
 
