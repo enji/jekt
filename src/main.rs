@@ -3,6 +3,7 @@ mod cli;
 mod install;
 mod manifest;
 mod ninja;
+mod pkg_edit;
 mod pkgconf;
 mod scaffold;
 mod scanner;
@@ -88,6 +89,14 @@ fn run() -> Result<(), String> {
     println!("{}", crate::pkgconf::format_pkg_info(&info));
     return Ok(());
   }
+  if let Commands::PkgAdd(args) = &cli.command {
+    let root_dir = env::current_dir().map_err(|e| e.to_string())?;
+    return crate::pkg_edit::run_pkg_add(&root_dir, args);
+  }
+  if let Commands::PkgRemove(args) = &cli.command {
+    let root_dir = env::current_dir().map_err(|e| e.to_string())?;
+    return crate::pkg_edit::run_pkg_remove(&root_dir, args);
+  }
 
   let (common_opts, mode, install_args) = match &cli.command {
     Commands::New(new_args) => return scaffold_new_project(new_args),
@@ -100,6 +109,7 @@ fn run() -> Result<(), String> {
     Commands::Clean(_) => unreachable!(),
     Commands::Uninstall(_) => unreachable!(),
     Commands::PkgList(_) | Commands::PkgSearch(_) | Commands::PkgInfo(_) => unreachable!(),
+    Commands::PkgAdd(_) | Commands::PkgRemove(_) => unreachable!(),
   };
 
   let cfg = if mode == "install" {

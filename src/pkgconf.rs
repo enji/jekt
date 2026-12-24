@@ -145,6 +145,16 @@ pub(crate) fn list_packages(bin: &str, with_paths: &[PathBuf]) -> Result<Vec<Pkg
   Ok(parse_list_all(&String::from_utf8_lossy(&output.stdout)))
 }
 
+pub(crate) fn query_modversion(bin: &str, with_paths: &[PathBuf], name: &str) -> Result<String, String> {
+  let output = run_pkgconf(
+    bin,
+    with_paths,
+    &["--modversion", name],
+    &format!("Package '{name}' not found by pkgconf"),
+  )?;
+  Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
 pub(crate) fn query_pkg_info(bin: &str, with_paths: &[PathBuf], name: &str, is_static: bool) -> Result<PkgInfo, String> {
   if name.trim().is_empty() {
     return Err("Package name cannot be empty".to_string());

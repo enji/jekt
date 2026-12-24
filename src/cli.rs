@@ -39,6 +39,11 @@ pub(crate) enum Commands {
   PkgSearch(PkgSearchArgs),
   /// Show details for a pkgconf package
   PkgInfo(PkgInfoArgs),
+  /// Add a dependency or workspace project to Jekt.toml
+  PkgAdd(PkgAddArgs),
+  /// Remove dependencies from Jekt.toml
+  #[command(visible_alias = "pkg-rm")]
+  PkgRemove(PkgRemoveArgs),
 }
 
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,6 +173,55 @@ pub(crate) struct CleanArgs {
   #[arg(long, conflicts_with = "release")]
   pub(crate) profile: Option<String>,
   /// Print planned removals without deleting files
+  #[arg(long)]
+  pub(crate) dry_run: bool,
+}
+
+#[derive(Args, Debug, Clone)]
+pub(crate) struct PkgAddArgs {
+  /// Dependency specification: <NAME> or <NAME>@<REQ>
+  pub(crate) spec: Option<String>,
+  /// Add a local Jekt project as a workspace dependency
+  #[arg(long)]
+  pub(crate) path: Option<PathBuf>,
+  /// Add to [dev-dependencies]
+  #[arg(long, conflicts_with_all = ["private", "path"])]
+  pub(crate) dev: bool,
+  /// Add to [private-dependencies]
+  #[arg(long, conflicts_with_all = ["dev", "path"])]
+  pub(crate) private: bool,
+  /// Mark the dependency optional
+  #[arg(long, conflicts_with = "path")]
+  pub(crate) optional: bool,
+  /// Path or name of the pkgconf executable
+  #[arg(long)]
+  pub(crate) pkgconf: Option<String>,
+  /// Additional pkgconf search path (repeatable)
+  #[arg(long = "with-path")]
+  pub(crate) with_path: Vec<PathBuf>,
+  /// Skip pkgconf verification
+  #[arg(long)]
+  pub(crate) no_verify: bool,
+  /// Print planned changes without modifying Jekt.toml
+  #[arg(long)]
+  pub(crate) dry_run: bool,
+}
+
+#[derive(Args, Debug, Clone)]
+pub(crate) struct PkgRemoveArgs {
+  /// Dependency names to remove
+  #[arg(required = true)]
+  pub(crate) names: Vec<String>,
+  /// Remove only from [dev-dependencies]
+  #[arg(long, conflicts_with_all = ["private", "workspace"])]
+  pub(crate) dev: bool,
+  /// Remove only from [private-dependencies]
+  #[arg(long, conflicts_with_all = ["dev", "workspace"])]
+  pub(crate) private: bool,
+  /// Remove only from [workspace-dependencies]
+  #[arg(long, conflicts_with_all = ["dev", "private"])]
+  pub(crate) workspace: bool,
+  /// Print planned changes without modifying Jekt.toml
   #[arg(long)]
   pub(crate) dry_run: bool,
 }
