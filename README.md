@@ -126,7 +126,7 @@ path = "../mylib"
 requires = ["zlib"]
 ```
 
-Stage 1 records `name`, `source` (`pkgconf` or `workspace`), raw `version`, workspace-only relative `path`, and sorted operator-stripped direct `requires` (no `pc_path`, hashes, `cflags`/`libs`, or `Requires.private`; manual `pkgconf = false` dependencies are excluded). Unqueryable `pkgconf` dependencies warn and are skipped during collection. `pkg-add` / `pkg-remove` (`pkg-rm`) update an existing `Jekt.lock`; `--dry-run` and `--no-verify` leave it untouched. `clean`, `install`, `uninstall`, `pkg-list`, `pkg-search`, and `pkg-info` do not touch `Jekt.lock`.
+Stage 1 records `name`, `source` (`pkgconf` or `workspace`), raw `version`, workspace-only relative `path`, and sorted operator-stripped direct `requires` (no `pc_path`, hashes, `cflags`/`libs`, or `Requires.private`; manual `pkgconf = false` dependencies are excluded). `[dev-dependencies]` are included in `Jekt.lock` unconditionally across `generate`, `build`, `run`, and `test`. Unqueryable `pkgconf` dependencies cause `--locked` and `--update-lock` to fail without modifying `Jekt.lock`; default mode warns and skips creating an incomplete lockfile (with an existing lockfile it warns and shows drift without overwriting). `pkg-add` / `pkg-remove` (`pkg-rm`) update an existing `Jekt.lock`; `--dry-run` and `--no-verify` leave it untouched. `clean`, `install`, `uninstall`, `pkg-list`, `pkg-search`, and `pkg-info` do not touch `Jekt.lock`.
 
 ### Commands
 
@@ -176,7 +176,7 @@ export LD_LIBRARY_PATH="$HOME/.jekt/lib"  # shared libraries
 cargo test
 ```
 
-The repository contains 37 unit tests and 57 integration tests (`8` in `tests/clean.rs`, `4` in `tests/export_pc.rs`, `8` in `tests/install.rs`, `6` in `tests/items_7_9.rs`, `6` in `tests/lockfile.rs`, `6` in `tests/pkg_edit.rs`, `5` in `tests/pkg_query.rs`, `7` in `tests/section5_items.rs`, `7` in `tests/uninstall.rs`).
+The repository contains 39 unit tests and 61 integration tests (`8` in `tests/clean.rs`, `4` in `tests/export_pc.rs`, `8` in `tests/install.rs`, `6` in `tests/items_7_9.rs`, `10` in `tests/lockfile.rs`, `6` in `tests/pkg_edit.rs`, `5` in `tests/pkg_query.rs`, `7` in `tests/section5_items.rs`, `7` in `tests/uninstall.rs`).
 
 - Integration tests create isolated temporary directories and clean them with `Drop` guards.
 - Checks that depend on external tools (`gcc`/`g++`, `ninja`, `readelf`, `pkgconf`, Qt tools) print an explicit `SKIP` reason instead of passing silently.
