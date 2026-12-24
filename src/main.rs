@@ -6,6 +6,7 @@ mod manifest;
 mod ninja;
 mod pkg_edit;
 mod pkgconf;
+mod qt;
 mod scaffold;
 mod scanner;
 
