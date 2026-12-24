@@ -203,3 +203,20 @@ Arguments are POSIX single-quoted and `$` is escaped as `$$` for Ninja (`quote_n
 - Generation and `need_regen == false` fallbacks in `run()` share these resolvers, preserving `default-run`, `src/bin/*`, explicit examples, and explicit tests.
 - Default `jekt build` targets are the library and binaries; examples and tests are excluded. Empty default target sets emit `build all: phony` and `default all`.
 - `jekt run` selects `--example`, `--bin`, `default-run`, or the first available binary; `jekt test` builds and runs all resolved tests; `jekt build --example`/`--examples` builds selected examples.
+
+## Installation (`jekt install`)
+
+- **Profile and build flow:** `jekt install` defaults to the `release` profile (`--release`/`--profile` override it). Non-dry-run installs run the normal fingerprint/regeneration, `compile_commands.json` sync, and Ninja build flow, building only the selected binary when `--bin` is given or default Ninja targets otherwise; header-only projects build the existing `all` phony cleanly before install.
+- **Prefix and staging:** `--prefix <PATH>` wins (relative paths are made absolute against the current directory without requiring existence); otherwise the prefix is `$HOME/.jekt` (missing or empty `HOME` is an error). `--destdir <PATH>` wins over a non-empty `DESTDIR` environment variable. `join_destdir` strips root/leading `/` from the prefix before prepending the destdir, so `destdir=/tmp/stage` + `prefix=/usr/local` installs under `/tmp/stage/usr/local`.
+- **Destination layout and permissions:**
+  - Binaries: `target/<profile>/<name>` -> `<stage_prefix>/bin/<name>` (`0o755`).
+  - Static library: `lib<lib_base_name>.a` -> `<stage_prefix>/lib/lib<lib_base_name>.a` (`0o644`).
+  - Shared library: `lib<lib_base_name>.so` -> `<stage_prefix>/lib/lib<lib_base_name>.so` (`0o755`).
+  - Header-only libraries install no archive/shared library.
+  - Public headers: when the project has a library target and `include/` exists, regular files under `include/` (respecting `[build].exclude` globs and ignoring `.git`/`target`/`build`) are copied to `<stage_prefix>/include/<rel>` (`0o644`).
+  - `.pc` files: when the project has a library target and `export-pc = true`, write `<stage_prefix>/lib/pkgconfig/<lib_base_name>.pc` (`0o644`). Examples, tests, and workspace dependencies are not installed.
+- **Installed `.pc` rewriting:** The installed file uses the un-staged `prefix=<prefix>`, `libdir=${prefix}/lib`, and `includedir=${prefix}/include`. `Cflags` includes `-I${includedir}` when `include/` exists plus manual cflags from active public `pkgconf = false` deps; `Libs` includes `-L${libdir} -l<lib_base_name>` only for `static`/`shared` plus manual libs. `Requires`/`Requires.private` include only active `pkgconf` deps (`use_pkgconf`); the build-tree `.pc` writer shares the same rendering helper and remains unchanged.
+- **`--bin`:** installs only the named binary and skips libraries, headers, and `.pc` files; an unknown name returns a clear `Binary target '<name>' not found` error. If no binaries and no library target exist, install returns a clear error.
+- **`--dry-run`:** bypasses fingerprinting, `build.ninja`/`.build_state`/`compile_commands.json` generation, Ninja, and all filesystem writes; it prints `[dry-run]` planned lines for each binary/library/header/`.pc` action.
+- **`PATH` warning:** after installing at least one binary, when no destdir is used and not in dry-run mode, `<prefix>/bin` is checked against `PATH` (lexical comparison with canonical-path fallback); if absent, stderr prints: `warning: <prefix>/bin is not in PATH; add it to run installed binaries directly (e.g. export PATH="<prefix>/bin:$PATH")`.
+- **Out of scope:** no uninstall or manifest tracking, no recursive workspace install, and no `rpath` rewriting/`ldconfig`.

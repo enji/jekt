@@ -55,6 +55,14 @@ jekt build --release
 jekt build --features foo,bar --no-default-features
 jekt build --example basic
 jekt run --bin tool -- --flag value
+
+# Install (release default, prefix defaults to $HOME/.jekt)
+jekt install
+jekt install --prefix /usr/local
+DESTDIR=/tmp/stage jekt install --prefix /usr/local
+jekt install --dry-run
+jekt install --bin tool
+jekt install --profile dev
 ```
 
 ### Commands
@@ -71,6 +79,15 @@ jekt run --bin tool -- --flag value
   Build and run all test targets under `tests/` and explicit `[[test]]` entries.
 - `jekt generate [common build options]`
   Generate `build.ninja` and `compile_commands.json` without building.
+- `jekt install [common build options] [--prefix <PATH>] [--destdir <PATH>] [--bin <NAME>] [--dry-run]`
+  Build with `release` default and install binaries, libraries, headers, and `.pc` files. Default prefix is `$HOME/.jekt`; `--destdir`/`DESTDIR` stages under a destdir; `--bin` installs only one binary; `--dry-run` prints `[dry-run]` plans.
+
+For libraries installed under the default `$HOME/.jekt` prefix, downstream tools typically need:
+
+```bash
+export PKG_CONFIG_PATH="$HOME/.jekt/lib/pkgconfig"
+export LD_LIBRARY_PATH="$HOME/.jekt/lib"  # shared libraries
+```
 
 ### Templates
 
@@ -82,7 +99,7 @@ jekt run --bin tool -- --flag value
 cargo test
 ```
 
-The repository contains 16 unit tests in `src/main.rs` and 13 integration tests (`7` in `tests/section5_items.rs`, `6` in `tests/items_7_9.rs`).
+The repository contains 19 unit tests in `src/main.rs` and 21 integration tests (`8` in `tests/install.rs`, `7` in `tests/section5_items.rs`, `6` in `tests/items_7_9.rs`).
 
 - Integration tests create isolated temporary directories and clean them with `Drop` guards.
 - Checks that depend on external tools (`gcc`/`g++`, `ninja`, `readelf`, `pkgconf`, Qt tools) print an explicit `SKIP` reason instead of passing silently.
