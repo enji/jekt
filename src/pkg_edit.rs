@@ -4,7 +4,7 @@ use std::path::{Component, Path, PathBuf};
 use toml_edit::{DocumentMut, InlineTable, Item, Key, Table, Value, table};
 
 use crate::cli::{PkgAddArgs, PkgRemoveArgs};
-use crate::manifest::{Manifest, load_manifest, translate_version_req};
+use crate::manifest::{Manifest, effective_export_pc, load_manifest, translate_version_req};
 use crate::pkgconf::{query_modversion, resolve_pkgconf_bin};
 use crate::scanner::scan_project_files;
 
@@ -275,7 +275,7 @@ pub(crate) fn run_pkg_add(cwd: &Path, args: &PkgAddArgs) -> Result<(), String> {
     if !has_lib {
       return Err(format!("--path target '{}' has no library target", target_dir.display()));
     }
-    if !lib_cfg.export_pc {
+    if !effective_export_pc(has_lib, target_manifest.lib.as_ref()) {
       return Err(format!(
         "--path target '{}' does not export a .pc file (enable [lib] export-pc = true)",
         target_dir.display()

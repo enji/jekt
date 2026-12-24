@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use walkdir::WalkDir;
 
 use crate::cli::{InstallArgs, ResolvedBuildConfig, UninstallArgs};
-use crate::manifest::{BinConfig, DepSpec, Manifest, load_manifest, parse_dep_map};
+use crate::manifest::{BinConfig, DepSpec, Manifest, effective_export_pc, load_manifest, parse_dep_map};
 use crate::pkgconf::write_install_pc_file;
 use crate::scanner::{ProjectFiles, is_path_excluded, resolve_bin_targets, scan_project_files};
 
@@ -225,7 +225,7 @@ fn plan_install_targets(
   } else {
     Vec::new()
   };
-  let pc_path = if !bin_filter_active && has_lib && lib_cfg.export_pc {
+  let pc_path = if !bin_filter_active && effective_export_pc(has_lib, manifest.lib.as_ref()) {
     Some(stage_prefix.join("lib").join("pkgconfig").join(format!("{lib_base_name}.pc")))
   } else {
     None

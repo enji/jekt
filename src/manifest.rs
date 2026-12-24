@@ -55,13 +55,33 @@ pub(crate) fn default_c_std() -> String {
   "c17".to_string()
 }
 
-#[derive(Debug, Deserialize, Default, Clone)]
+#[derive(Debug, Deserialize, Clone)]
 pub(crate) struct LibConfig {
   pub(crate) name: Option<String>,
   #[serde(default = "default_lib_kind")]
   pub(crate) kind: String, // "static" | "shared" | "header-only"
   #[serde(rename = "export-pc", default = "default_true")]
   pub(crate) export_pc: bool,
+}
+
+impl Default for LibConfig {
+  fn default() -> Self {
+    Self {
+      name: None,
+      kind: default_lib_kind(),
+      export_pc: default_true(),
+    }
+  }
+}
+
+pub(crate) fn effective_export_pc(has_lib_target: bool, lib: Option<&LibConfig>) -> bool {
+  if !has_lib_target {
+    return false;
+  }
+  match lib {
+    Some(config) => config.export_pc,
+    None => true,
+  }
 }
 
 pub(crate) fn default_lib_kind() -> String {

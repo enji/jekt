@@ -1008,4 +1008,27 @@ mod tests {
     assert_eq!(format_pkg_list(&list, false), "a     short\nlong  Long\nbare");
     assert_eq!(format_pkg_list(&list, true), "a\nlong\nbare");
   }
+
+  #[test]
+  fn effective_export_pc_truth_table_and_lib_defaults() {
+    let default_lib = LibConfig::default();
+    assert_eq!(default_lib.kind, "static");
+    assert!(default_lib.export_pc);
+    assert!(!effective_export_pc(false, None));
+    assert!(!effective_export_pc(false, Some(&default_lib)));
+    assert!(effective_export_pc(true, None));
+    assert!(effective_export_pc(true, Some(&default_lib)));
+    let disabled = LibConfig {
+      name: None,
+      kind: "static".to_string(),
+      export_pc: false,
+    };
+    assert!(!effective_export_pc(true, Some(&disabled)));
+    let enabled = LibConfig {
+      name: None,
+      kind: "static".to_string(),
+      export_pc: true,
+    };
+    assert!(effective_export_pc(true, Some(&enabled)));
+  }
 }

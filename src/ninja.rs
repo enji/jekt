@@ -4,7 +4,7 @@ use std::process::Command;
 use std::{env, fs};
 
 use crate::cli::ResolvedBuildConfig;
-use crate::manifest::{DepSpec, LtoSetting, Manifest, OptLevel, ProfileConfig, QtConfig, parse_dep_map};
+use crate::manifest::{DepSpec, LtoSetting, Manifest, OptLevel, ProfileConfig, QtConfig, effective_export_pc, parse_dep_map};
 use crate::pkgconf::{PkgConfResolver, find_in_path, resolve_qt_toolchain, write_pc_file};
 use crate::scanner::{
   is_c_file, is_cpp_file, resolve_bin_targets, resolve_example_targets, resolve_test_targets, scan_project_files,
@@ -332,7 +332,7 @@ pub(crate) fn generate_project_inner(
   };
 
   // Generate .pc file for library target (only for pkgconf-backed dependencies)
-  if has_lib && lib_cfg.export_pc {
+  if effective_export_pc(has_lib, manifest.lib.as_ref()) {
     let pc_pub: Vec<DepSpec> = active_pub_deps.iter().filter(|d| d.use_pkgconf).cloned().collect();
     let pc_priv: Vec<DepSpec> = active_priv_deps.iter().filter(|d| d.use_pkgconf).cloned().collect();
     let manual_cflags: Vec<String> =
