@@ -461,3 +461,69 @@ fn cache_hit_target_resolution_does_not_regenerate() {
     "build.ninja changed during test cache-hit fallback"
   );
 }
+
+#[test]
+fn clang_thin_lto_live_build_and_ar_selection() {
+  let test_name = "clang_thin_lto_live_build_and_ar_selection";
+  let missing: Vec<&str> = ["clang", "clang++", "llvm-ar", "ninja", "pkgconf"]
+    .into_iter()
+    .filter(|tool| !command_available(tool))
+    .collect();
+  if !missing.is_empty() {
+    println!("SKIP: {test_name} - missing required tools: {}", missing.join(", "));
+    return;
+  }
+
+  let tmp = TempDir::new("clang-thin-lto");
+  let project_dir = tmp.path().join("project");
+  let manifest = package_manifest(
+    "clangthin",
+    "[lib]\nkind = \"static\"\n\n[toolchain]\ncc = \"clang\"\ncxx = \"clang++\"\n\n[profile.release]\nopt-level = 3\nlto = \"thin\"\n",
+  );
+  write_file(&project_dir.join("Jekt.toml"), &manifest);
+  write_file(&project_dir.join("src/lib.cc"), "int lib_value() { return 37; }\n");
+  write_file(&project_dir.join("src/helper.c"), "int c_helper(void) { return 5; }\n");
+  write_file(
+    &project_dir.join("src/main.cc"),
+    "#include <iostream>\nextern \"C\" int c_helper(void);\nint lib_value();\nint main() {\n  std::cout << (lib_value() + c_helper()) << std::endl;\n  return 0;\n}\n",
+  );
+
+  let output = jekt(&project_dir).args(["build", "--release"]).output().expect("run jekt build --release");
+  assert_success("jekt build --release (Clang ThinLTO)", &output);
+  let build_stderr = String::from_utf8_lossy(&output.stderr);
+  assert!(
+    !build_stderr.contains("falling back to -flto") && !build_stderr.contains("lto = \"thin\" requires Clang"),
+    "unexpected GCC fallback warning on Clang stderr:\n{build_stderr}"
+  );
+
+  let ninja_path = project_dir.join("target/release/build.ninja");
+  let ninja = fs::read_to_string(&ninja_path).expect("read Clang build.ninja");
+  assert!(ninja.contains("-flto=thin"), "expected -flto=thin in build.ninja:\n{ninja}");
+  let ar_line = ninja.lines().find(|line| line.starts_with("ar = ")).expect("missing ar assignment in build.ninja");
+  assert!(
+    ar_line == "ar = llvm-ar" || ar_line.ends_with("llvm-ar"),
+    "expected llvm-ar selection, got: {ar_line}"
+  );
+  assert!(
+    ninja.lines().any(|line| line.starts_with("cflags = ") && line.contains("-flto=thin")),
+    "expected C flags to contain -flto=thin:\n{ninja}"
+  );
+  assert!(
+    ninja.lines().any(|line| line.starts_with("cxxflags = ") && line.contains("-flto=thin")),
+    "expected C++ flags to contain -flto=thin:\n{ninja}"
+  );
+  assert!(
+    ninja.lines().any(|line| line.contains("src/helper.c") && line.contains(": c_compile")),
+    "expected pure-C source compile edge:\n{ninja}"
+  );
+
+  let output = jekt(&project_dir).args(["run", "--release"]).output().expect("run jekt run --release");
+  assert_success("jekt run --release (Clang ThinLTO)", &output);
+  let run_stderr = String::from_utf8_lossy(&output.stderr);
+  assert!(
+    !run_stderr.contains("falling back to -flto") && !run_stderr.contains("lto = \"thin\" requires Clang"),
+    "unexpected GCC fallback warning on Clang run stderr:\n{run_stderr}"
+  );
+  let run_stdout = String::from_utf8_lossy(&output.stdout);
+  assert!(run_stdout.contains("42"), "expected program output 42, stdout:\n{run_stdout}");
+}
