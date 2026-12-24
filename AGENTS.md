@@ -39,7 +39,7 @@ spec/build-pipeline.md      # build/scanner/Qt/regeneration behavior
 
 - **Tests:** 31 unit tests (`25` in `src/main.rs`, `6` in `src/pkg_edit.rs`) + 47 integration tests (`8` in `tests/clean.rs`, `8` in `tests/install.rs`, `6` in `tests/items_7_9.rs`, `6` in `tests/pkg_edit.rs`, `5` in `tests/pkg_query.rs`, `7` in `tests/section5_items.rs`, `7` in `tests/uninstall.rs`).
 - **Crates:** `clap` (4.5, `derive`), `serde` (1.0, `derive`), `toml` (0.8), `toml_edit` (0.25), `walkdir` (2.5). `toml_edit` is used only for comment-preserving `Jekt.toml` edits in `pkg-add` / `pkg-remove`.
-- **Lockfile hygiene:** `Cargo.lock` is tracked (force-added while `.gitignore` still lists it; decide ignore-vs-track separately).
+- **Lockfile hygiene:** `Cargo.lock` is tracked for reproducible builds of this binary crate.
 - **Runtime prerequisites:** `ninja`, `pkgconf` (or pass `--pkgconf pkg-config`), `gcc`/`g++` (or `clang`/`clang++`), `ar`; Qt5/Qt6 `moc`/`uic`/`rcc` for Qt projects.
 
 ## 3. Coding Conventions
@@ -54,6 +54,8 @@ spec/build-pipeline.md      # build/scanner/Qt/regeneration behavior
 - **Scaffolded C/C++ style:** C++ defaults to `c++23` with `.cc` / `.hh`; C defaults to `c17` with `.c` / `.h` and `extern "C"` guards.
 - **Keep diffs minimal and focused.** Keep changes within the existing module boundaries (`cli`, `clean`, `install`, `manifest`, `scaffold`, `scanner`, `pkg_edit`, `pkgconf`, `ninja`, `main`) and do not add crate dependencies unless the task calls for it.
 - **Tests:** Use unique temp directories with `Drop` cleanup; skip external-tool-dependent checks cleanly with an explicit printed reason.
+- **Cargo.lock:** Do not read `Cargo.lock` wholesale unless the task explicitly edits, updates, or audits Rust dependencies. Exclude `Cargo.lock` from routine git diffs and repo searches to save context tokens (e.g. `git diff -- ':!Cargo.lock'`, `git show -- ':!Cargo.lock'`, `rg --glob '!Cargo.lock'`).
+- **Documentation:** Keep all documentation in English and concise.
 
 ## 4. Implemented Architecture & Key Mechanics
 
@@ -85,7 +87,7 @@ spec/build-pipeline.md      # build/scanner/Qt/regeneration behavior
 - Section 5 items 1–10 from the previous baseline are resolved: LTO/`ar` handling, `$ORIGIN` escaping, `regenerate_ninja` forwarding, cache-hit target fallbacks, workspace cycle/diamond handling, flag tokenization/quoting and glob excludes, inline Qt `.moc` support, pure-Rust Qt tool lookup, and automated unit/integration tests.
 - Inline Qt `.moc` detection covers C++ sources under `src/` with an exact `#include "<stem>.moc"` only. `examples/`, `tests/`, and header-generated `#include "moc_<stem>.cpp"` patterns are out of scope.
 - `jekt install`/`jekt uninstall` use plan-based uninstall without an install manifest, so removed headers or renamed binaries from earlier installs are not tracked; no recursive workspace install and no `rpath` rewriting/`ldconfig`.
-- Optional future work: `Jekt.lock`; redistributing unit tests out of `src/main.rs`; broader Qt inline `.moc` patterns; C++20 modules (`dyndep`); Windows/MSVC adapter; deciding `.gitignore`/`Cargo.lock` hygiene and the `[lib]`-less `src/lib.*` `export-pc` default.
+- Optional future work: `Jekt.lock`; redistributing unit tests out of `src/main.rs`; broader Qt inline `.moc` patterns; C++20 modules (`dyndep`); Windows/MSVC adapter; the `[lib]`-less `src/lib.*` `export-pc` default.
 - Clippy: `cargo clippy --all-targets -- -D warnings` must pass with zero warnings.
 
 ## 6. Verification Commands
