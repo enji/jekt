@@ -1111,25 +1111,31 @@ fn compiler_is_clang(bin: &str) -> bool {
   text.contains("clang")
 }
 
+fn is_executable_file(path: &Path) -> bool {
+  if !path.is_file() {
+    return false;
+  }
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::PermissionsExt;
+    if path.metadata().map(|m| m.permissions().mode() & 0o111 == 0).unwrap_or(true) {
+      return false;
+    }
+  }
+  true
+}
+
 fn find_in_path(name: &str) -> Option<PathBuf> {
   if name.contains('/') {
     let path = PathBuf::from(name);
-    return path.is_file().then_some(path);
+    return is_executable_file(&path).then_some(path);
   }
   let path_var = env::var_os("PATH")?;
   for dir in env::split_paths(&path_var) {
     let candidate = dir.join(name);
-    if !candidate.is_file() {
-      continue;
+    if is_executable_file(&candidate) {
+      return Some(candidate);
     }
-    #[cfg(unix)]
-    {
-      use std::os::unix::fs::PermissionsExt;
-      if candidate.metadata().map(|m| m.permissions().mode() & 0o111 == 0).unwrap_or(true) {
-        continue;
-      }
-    }
-    return Some(candidate);
   }
   None
 }
@@ -1329,15 +1335,13 @@ fn resolve_qt_toolchain(resolver: &PkgConfResolver, qt_major: &str) -> Result<Qt
   let find_tool = |name: &str| -> Option<PathBuf> {
     for dir in &candidate_dirs {
       let p = dir.join(name);
-      if p.is_file() {
+      if is_executable_file(&p) {
         return Some(p);
       }
     }
     for alt in [format!("{name}-qt{qt_major}"), name.to_string()] {
-      if let Ok(status) = Command::new("which").arg(&alt).stdout(Stdio::null()).stderr(Stdio::null()).status() {
-        if status.success() {
-          return Some(PathBuf::from(alt));
-        }
+      if let Some(path) = find_in_path(&alt) {
+        return Some(path);
       }
     }
     None
