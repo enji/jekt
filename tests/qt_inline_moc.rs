@@ -703,3 +703,56 @@ fn warm_cache_toggles_header_moc_inline_and_standalone_outputs() {
   assert!(restored_ninja.contains(&standalone.display().to_string()));
   assert!(!restored_ninja.contains(&inline_moc.display().to_string()));
 }
+
+#[test]
+fn nested_shared_src_bin_sub_can_inline_header_moc_with_binary_entry() {
+  let test_name = "nested_shared_src_bin_sub_can_inline_header_moc_with_binary_entry";
+  if !require_qt5(test_name) {
+    return;
+  }
+  let tmp = TempDir::new("nested-shared");
+  let project = tmp.path().join("project");
+  write_file(
+    &project.join("Jekt.toml"),
+    "[package]\nname = \"qtnest\"\nversion = \"0.1.0\"\nstd = \"c++17\"\nc-std = \"c17\"\n\n[qt]\nenabled = true\nversion = \"5\"\nmodules = [\"Core\"]\n",
+  );
+  write_file(
+    &project.join("src/widget.h"),
+    "#pragma once\n#include <QObject>\nclass Widget : public QObject {\n  Q_OBJECT\npublic:\n  explicit Widget(QObject* parent = nullptr);\n  int value() const;\n};\n",
+  );
+  write_file(
+    &project.join("src/bin/sub/widget.cpp"),
+    "#include \"widget.h\"\nWidget::Widget(QObject* parent) : QObject(parent) {}\nint Widget::value() const { return 9; }\n#include \"moc_widget.cpp\"\n",
+  );
+  write_file(
+    &project.join("src/bin/app.cpp"),
+    "#include \"widget.h\"\n#include <iostream>\nint main() {\n  Widget w;\n  std::cout << \"nested-\" << w.value() << \"\\n\";\n  return w.value() == 9 ? 0 : 1;\n}\n",
+  );
+
+  let output = jekt(&project).arg("generate").output().expect("generate nested shared project");
+  assert_success("nested shared generate", &output);
+  let ninja = fs::read_to_string(project.join("target/dev/build.ninja")).expect("read build.ninja");
+  let standalone = project.join("target/dev/qt/moc/moc_src_widget.cc");
+  let inline_moc = project.join("target/dev/qt/moc_inline/src_bin_sub_widget/moc_widget.cpp");
+  assert!(
+    !ninja.contains(&standalone.display().to_string()),
+    "standalone header MOC must be suppressed:\n{ninja}"
+  );
+  assert!(
+    ninja.contains(&format!(
+      "build {}: qt_moc_qtnest {}",
+      inline_moc.display(),
+      project.join("src/widget.h").display()
+    )),
+    "missing nested shared inline edge:\n{ninja}"
+  );
+  assert_implicit_moc_edge(&ninja, "src/bin/sub/widget.cpp", &inline_moc);
+
+  let run = jekt(&project).args(["run", "--bin", "app"]).output().expect("run nested shared app");
+  assert_success("nested shared run", &run);
+  assert!(
+    String::from_utf8_lossy(&run.stdout).contains("nested-9"),
+    "stdout:\n{}",
+    String::from_utf8_lossy(&run.stdout)
+  );
+}

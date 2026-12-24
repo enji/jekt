@@ -406,7 +406,10 @@ pub(crate) fn plan_header_moc_inlines(
   example_sources: &[PathBuf],
   test_sources: &[PathBuf],
 ) -> Result<HeaderMocPlan, String> {
-  let canonical = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+  let canonical = |path: &Path| {
+    let candidate = if path.is_absolute() { path.to_path_buf() } else { project_dir.join(path) };
+    fs::canonicalize(&candidate).unwrap_or(candidate)
+  };
   let bin_entries: HashSet<PathBuf> = bin_entry_set.iter().map(|path| canonical(path)).collect();
   let example_set: HashSet<PathBuf> = example_sources.iter().map(|path| canonical(path)).collect();
   let test_set: HashSet<PathBuf> = test_sources.iter().map(|path| canonical(path)).collect();
@@ -450,10 +453,8 @@ pub(crate) fn plan_header_moc_inlines(
     };
     let includer_dir = source_rel.rsplit_once('/').map(|(dir, _)| dir.to_string()).unwrap_or_default();
     let source_key = canonical(source);
-    let source_is_disallowed = bin_entries.contains(&source_key)
-      || source_rel.starts_with("src/bin/")
-      || example_set.contains(&source_key)
-      || test_set.contains(&source_key);
+    let source_is_disallowed =
+      bin_entries.contains(&source_key) || example_set.contains(&source_key) || test_set.contains(&source_key);
 
     let mut includes = raw_includes.clone();
     includes.sort();
@@ -521,7 +522,7 @@ pub(crate) fn plan_header_moc_inlines(
       let header = matched[0];
       if source_is_disallowed {
         return Err(format!(
-          "Cannot include \"{include}\" from {source_rel}: inlining a project header's moc_*.cpp is supported only from shared src/ implementation files (header: {})",
+          "Cannot include \"{include}\" from {source_rel}: inlining a project header's moc_*.cpp is supported only from shared src/ implementation files, not binary entries, examples, or tests (header: {})",
           header.rel
         ));
       }
@@ -806,15 +807,80 @@ mod tests {
     assert!(error.contains("Duplicate header MOC include"), "{error}");
     assert!(error.contains("src/a.cpp") && error.contains("src/b.cpp"), "{error}");
 
-    for (source, examples, tests) in [
-      (root.join("src/bin/tool.cpp"), vec![], vec![]),
-      (root.join("examples/demo.cpp"), vec![root.join("examples/demo.cpp")], vec![]),
-      (root.join("tests/demo.cpp"), vec![], vec![root.join("tests/demo.cpp")]),
+    for (source, bin_entries, examples, tests) in [
+      (
+        root.join("src/bin/tool.cpp"),
+        std::collections::HashSet::from([root.join("src/bin/tool.cpp")]),
+        vec![],
+        vec![],
+      ),
+      (
+        root.join("examples/demo.cpp"),
+        std::collections::HashSet::new(),
+        vec![root.join("examples/demo.cpp")],
+        vec![],
+      ),
+      (
+        root.join("tests/demo.cpp"),
+        std::collections::HashSet::new(),
+        vec![],
+        vec![root.join("tests/demo.cpp")],
+      ),
     ] {
       let sources = vec![(source, vec!["moc_widget.cpp".to_string()])];
-      let error = plan_header_moc_inlines(root, &headers, &sources, &std::collections::HashSet::new(), &examples, &tests)
-        .expect_err("disallowed owner");
+      let error =
+        plan_header_moc_inlines(root, &headers, &sources, &bin_entries, &examples, &tests).expect_err("disallowed owner");
       assert!(error.contains("shared src/ implementation files"), "{error}");
+      assert!(error.contains("not binary entries, examples, or tests"), "{error}");
     }
+  }
+
+  #[test]
+  fn plan_header_moc_inlines_aligns_ownership_with_bin_entry_set() {
+    let tmp = TempDir::new("header-plan-bin-entry-set");
+    let root = tmp.path();
+    let headers = vec![root.join("src/widget.h")];
+
+    let nested_shared = root.join("src/bin/sub/widget.cpp");
+    let sources = vec![(nested_shared.clone(), vec!["moc_widget.cpp".to_string()])];
+    let plan = plan_header_moc_inlines(root, &headers, &sources, &std::collections::HashSet::new(), &[], &[])
+      .expect("nested shared source should be allowed");
+    assert!(plan.suppressed_headers.contains(&root.join("src/widget.h")));
+    assert_eq!(plan.assignments.len(), 1);
+    assert_eq!(plan.assignments[0].source, nested_shared);
+
+    let direct_bin = root.join("src/bin/tool.cpp");
+    let direct_sources = vec![(direct_bin.clone(), vec!["moc_widget.cpp".to_string()])];
+    let direct_bins = std::collections::HashSet::from([PathBuf::from("src/bin/tool.cpp")]);
+    let error = plan_header_moc_inlines(root, &headers, &direct_sources, &direct_bins, &[], &[])
+      .expect_err("direct bin entry should be rejected");
+    assert!(error.contains("shared src/ implementation files"), "{error}");
+    assert!(error.contains("src/bin/tool.cpp"), "{error}");
+
+    let nested_bin = root.join("src/bin/sub/tool.cpp");
+    let nested_sources = vec![(nested_bin.clone(), vec!["moc_widget.cpp".to_string()])];
+    let nested_bins = std::collections::HashSet::from([nested_bin.clone()]);
+    let error = plan_header_moc_inlines(root, &headers, &nested_sources, &nested_bins, &[], &[])
+      .expect_err("explicit nested bin entry should be rejected");
+    assert!(error.contains("shared src/ implementation files"), "{error}");
+    assert!(error.contains("src/bin/sub/tool.cpp"), "{error}");
+
+    let nested_a = root.join("src/bin/sub/a.cpp");
+    let other = root.join("src/a.cpp");
+    let duplicate_sources = vec![
+      (nested_a.clone(), vec!["moc_widget.cpp".to_string()]),
+      (other.clone(), vec!["moc_widget.cpp".to_string()]),
+    ];
+    let error = plan_header_moc_inlines(
+      root,
+      &headers,
+      &duplicate_sources,
+      &std::collections::HashSet::new(),
+      &[],
+      &[],
+    )
+    .expect_err("duplicate across shared sources");
+    assert!(error.contains("Duplicate header MOC include"), "{error}");
+    assert!(error.contains("src/bin/sub/a.cpp") && error.contains("src/a.cpp"), "{error}");
   }
 }
