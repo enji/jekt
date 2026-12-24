@@ -460,6 +460,7 @@ struct ProjectFiles {
   src_sources: Vec<PathBuf>,            // src/**/*.{c,cc,cpp,cxx,...}
   bin_convention_sources: Vec<PathBuf>, // src/bin/*.{c,cc,cpp,cxx,...}
   moc_headers: Vec<PathBuf>,            // Headers containing Q_OBJECT / Q_GADGET / Q_NAMESPACE
+  moc_inline: Vec<(PathBuf, String)>,   // C++ sources with Q_OBJECT and #include "<stem>.moc"
   ui_files: Vec<PathBuf>,               // *.ui
   qrc_files: Vec<PathBuf>,              // *.qrc
   example_sources: Vec<PathBuf>,        // examples/*.{c,cc,...} and examples/*/main.{c,cc,...}
@@ -808,6 +809,160 @@ fn contains_qt_macro(path: &Path) -> bool {
   })
 }
 
+fn looks_like_char_literal(chars: &std::iter::Peekable<std::str::Chars<'_>>) -> bool {
+  let mut lookahead = chars.clone();
+  match lookahead.next() {
+    None | Some('\n') | Some('\r') => return false,
+    Some('\\') => {
+      if lookahead.next().is_none() {
+        return false;
+      }
+    }
+    Some(_) => {}
+  }
+  matches!(lookahead.next(), Some('\''))
+}
+
+fn scan_cpp_source(content: &str) -> (String, String) {
+  let mut include_code = String::with_capacity(content.len());
+  let mut macro_code = String::with_capacity(content.len());
+  let mut chars = content.chars().peekable();
+  while let Some(ch) = chars.next() {
+    if ch == '/' {
+      match chars.peek().copied() {
+        Some('/') => {
+          chars.next();
+          for c in chars.by_ref() {
+            if c == '\n' {
+              include_code.push('\n');
+              macro_code.push('\n');
+              break;
+            }
+          }
+        }
+        Some('*') => {
+          chars.next();
+          let mut prev = None;
+          for c in chars.by_ref() {
+            if prev == Some('*') && c == '/' {
+              break;
+            }
+            if c == '\n' {
+              include_code.push('\n');
+              macro_code.push('\n');
+            } else {
+              include_code.push(' ');
+              macro_code.push(' ');
+            }
+            prev = Some(c);
+          }
+        }
+        _ => {
+          include_code.push(ch);
+          macro_code.push(ch);
+        }
+      }
+    } else if ch == '"' {
+      include_code.push(ch);
+      macro_code.push(' ');
+      let mut escaped = false;
+      for c in chars.by_ref() {
+        include_code.push(c);
+        if c == '\n' {
+          macro_code.push('\n');
+        } else {
+          macro_code.push(' ');
+        }
+        if escaped {
+          escaped = false;
+        } else if c == '\\' {
+          escaped = true;
+        } else if c == '"' {
+          break;
+        }
+      }
+    } else if ch == '\'' && looks_like_char_literal(&chars) {
+      include_code.push(ch);
+      macro_code.push(' ');
+      let mut escaped = false;
+      for c in chars.by_ref() {
+        include_code.push(c);
+        if c == '\n' {
+          macro_code.push('\n');
+        } else {
+          macro_code.push(' ');
+        }
+        if escaped {
+          escaped = false;
+        } else if c == '\\' {
+          escaped = true;
+        } else if c == '\'' {
+          break;
+        }
+      }
+    } else {
+      include_code.push(ch);
+      macro_code.push(ch);
+    }
+  }
+  (include_code, macro_code)
+}
+
+fn is_qt_macro_ident(ident: &str) -> bool {
+  matches!(ident, "Q_OBJECT" | "Q_GADGET" | "Q_NAMESPACE")
+}
+
+fn has_qt_macro_in_code(code: &str) -> bool {
+  let mut ident = String::new();
+  for ch in code.chars() {
+    if ch.is_alphanumeric() || ch == '_' {
+      ident.push(ch);
+    } else if !ident.is_empty() {
+      if is_qt_macro_ident(&ident) {
+        return true;
+      }
+      ident.clear();
+    }
+  }
+  is_qt_macro_ident(&ident)
+}
+
+fn find_inline_moc_include(code: &str, stem: &str) -> Option<String> {
+  let expected = format!("{stem}.moc");
+  for line in code.lines() {
+    let line = line.trim_start();
+    let Some(rest) = line.strip_prefix('#') else {
+      continue;
+    };
+    let rest = rest.trim_start();
+    let Some(after_include) = rest.strip_prefix("include") else {
+      continue;
+    };
+    if after_include.chars().next().is_some_and(|ch| ch.is_alphanumeric() || ch == '_') {
+      continue;
+    }
+    let rest = after_include.trim_start();
+    let Some(after_quote) = rest.strip_prefix('"') else {
+      continue;
+    };
+    let Some(end) = after_quote.find('"') else {
+      continue;
+    };
+    if expected.as_str() == &after_quote[..end] {
+      return Some(expected);
+    }
+  }
+  None
+}
+
+fn detect_inline_moc(path: &Path) -> Option<String> {
+  let content = fs::read_to_string(path).ok()?;
+  let stem = path.file_stem().and_then(|s| s.to_str())?;
+  let (include_code, macro_code) = scan_cpp_source(&content);
+  let included = find_inline_moc_include(&include_code, stem)?;
+  if has_qt_macro_in_code(&macro_code) { Some(included) } else { None }
+}
+
 fn normalize_glob_path(raw: &str) -> String {
   let sep = raw.replace('\\', "/");
   let mut parts = Vec::new();
@@ -954,6 +1109,11 @@ fn scan_project_files(project_dir: &Path, excludes: &[String]) -> ProjectFiles {
         } else {
           files.src_sources.push(p.to_path_buf());
         }
+        if is_cpp_file(p)
+          && let Some(included) = detect_inline_moc(p)
+        {
+          files.moc_inline.push((p.to_path_buf(), included));
+        }
       } else if has_ext(p, HDR_EXTS) {
         if contains_qt_macro(p) {
           files.moc_headers.push(p.to_path_buf());
@@ -1016,6 +1176,8 @@ fn scan_project_files(project_dir: &Path, excludes: &[String]) -> ProjectFiles {
   files.src_sources.sort();
   files.bin_convention_sources.sort();
   files.moc_headers.sort();
+  files.moc_inline.sort();
+  files.moc_inline.dedup_by(|a, b| a.0 == b.0);
   files.ui_files.sort();
   files.qrc_files.sort();
   files.example_sources.sort();
@@ -1134,6 +1296,7 @@ fn compute_state_fingerprint(
     files.src_sources.hash(hasher);
     files.bin_convention_sources.hash(hasher);
     files.moc_headers.hash(hasher);
+    files.moc_inline.hash(hasher);
     files.ui_files.hash(hasher);
     files.qrc_files.hash(hasher);
     files.example_sources.hash(hasher);
@@ -1182,6 +1345,11 @@ fn format_ninja_shell_flags(tokens: &[String]) -> String {
     })
     .collect::<Vec<_>>()
     .join(" ")
+}
+
+fn append_order_only_dep(order_dep: &str, extra: &Path) -> String {
+  let extra = escape_ninja(&extra.display().to_string());
+  if order_dep.is_empty() { format!(" || {extra}") } else { format!("{order_dep} {extra}") }
 }
 
 fn compiler_is_clang(bin: &str) -> bool {
@@ -2053,6 +2221,7 @@ fn generate_project_inner(
   let prefix = pkg_name.replace('-', "_");
   let mut generated_ui_headers: Vec<PathBuf> = Vec::new();
   let mut extra_qt_objs: Vec<PathBuf> = Vec::new();
+  let mut inline_moc_info: BTreeMap<PathBuf, (PathBuf, PathBuf)> = BTreeMap::new();
 
   // Qt code generation steps (UIC / MOC / RCC)
   if qt_tools.is_some() {
@@ -2093,6 +2262,20 @@ fn generate_project_inner(
       extra_qt_objs.push(moc_obj);
     }
 
+    for (src, included) in &files.moc_inline {
+      let rel = src.strip_prefix(&project_dir).unwrap_or(src);
+      let flat_id = rel.with_extension("").display().to_string().replace(['/', '\\', '-'], "_");
+      let moc_dir = qt_gen_dir.join("moc_inline").join(&flat_id);
+      let moc_out = moc_dir.join(included.as_str());
+      ninja.push(format!(
+        "build {}: qt_moc_{prefix} {}",
+        escape_ninja(&moc_out.display().to_string()),
+        escape_ninja(&src.display().to_string())
+      ));
+      let key = fs::canonicalize(src).unwrap_or_else(|_| src.clone());
+      inline_moc_info.insert(key, (moc_out, moc_dir));
+    }
+
     for qrc in &files.qrc_files {
       let rel = qrc.strip_prefix(&project_dir).unwrap_or(qrc);
       let flat_id = rel.with_extension("").display().to_string().replace(['/', '\\', '-'], "_");
@@ -2112,7 +2295,11 @@ fn generate_project_inner(
       extra_qt_objs.push(qrc_obj);
     }
 
-    if !files.ui_files.is_empty() || !files.moc_headers.is_empty() || !files.qrc_files.is_empty() {
+    if !files.ui_files.is_empty()
+      || !files.moc_headers.is_empty()
+      || !files.moc_inline.is_empty()
+      || !files.qrc_files.is_empty()
+    {
       ninja.push(String::new());
     }
   }
@@ -2139,11 +2326,23 @@ fn generate_project_inner(
     let rel = src.strip_prefix(&project_dir).unwrap_or(src);
     let obj = obj_dir.join(rel.with_extension("o"));
     let rule = compile_rule_for(src);
+    let src_key = fs::canonicalize(src).unwrap_or_else(|_| src.clone());
+    let inline_moc = inline_moc_info.get(&src_key);
+    let order_dep = match inline_moc {
+      Some((moc_out, _)) => append_order_only_dep(&ui_order_dep, moc_out),
+      None => ui_order_dep.clone(),
+    };
     ninja.push(format!(
-      "build {}: {rule} {}{ui_order_dep}",
+      "build {}: {rule} {}{order_dep}",
       escape_ninja(&obj.display().to_string()),
       escape_ninja(&src.display().to_string())
     ));
+    if let Some((_, moc_dir)) = inline_moc {
+      let mut merged_includes = includes.clone();
+      merged_includes.push(format!("-I{}", moc_dir.display()));
+      let merged_includes = dedup_preserve_order(merged_includes);
+      ninja.push(format!("  includes = {}", format_ninja_shell_flags(&merged_includes)));
+    }
     shared_src_objs.push(obj);
   }
   if !shared_src_objs.is_empty() {
@@ -2202,12 +2401,24 @@ fn generate_project_inner(
     let b_out = target_dir.join(&b.name);
     let crule = compile_rule_for(&b_src);
     let bin_uses_cxx = shared_has_cxx || is_cpp_file(&b_src);
+    let b_src_key = fs::canonicalize(&b_src).unwrap_or_else(|_| b_src.clone());
+    let inline_moc = inline_moc_info.get(&b_src_key);
+    let order_dep = match inline_moc {
+      Some((moc_out, _)) => append_order_only_dep(&ui_order_dep, moc_out),
+      None => ui_order_dep.clone(),
+    };
 
     ninja.push(format!(
-      "build {}: {crule} {}{ui_order_dep}",
+      "build {}: {crule} {}{order_dep}",
       escape_ninja(&b_obj.display().to_string()),
       escape_ninja(&b_src.display().to_string())
     ));
+    if let Some((_, moc_dir)) = inline_moc {
+      let mut merged_includes = includes.clone();
+      merged_includes.push(format!("-I{}", moc_dir.display()));
+      let merged_includes = dedup_preserve_order(merged_includes);
+      ninja.push(format!("  includes = {}", format_ninja_shell_flags(&merged_includes)));
+    }
     if !b.cflags.is_empty() {
       let mut merged = cflags.clone();
       merged.extend(b.cflags.clone());
