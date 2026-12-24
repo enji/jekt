@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 #[derive(Parser, Debug)]
@@ -25,6 +27,8 @@ pub(crate) enum Commands {
   Test(CommonArgsOnly),
   /// Generate build.ninja and compile_commands.json without building
   Generate(CommonArgsOnly),
+  /// Install built binaries, libraries, headers, and .pc files
+  Install(InstallArgs),
 }
 
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,6 +150,24 @@ pub(crate) struct CommonArgsOnly {
 }
 
 #[derive(Args, Debug, Clone)]
+pub(crate) struct InstallArgs {
+  #[command(flatten)]
+  pub(crate) common: CommonBuildOpts,
+  /// Installation prefix (defaults to $HOME/.jekt)
+  #[arg(long)]
+  pub(crate) prefix: Option<PathBuf>,
+  /// Staging directory prepended to the install prefix
+  #[arg(long)]
+  pub(crate) destdir: Option<PathBuf>,
+  /// Install only the specified binary target
+  #[arg(long)]
+  pub(crate) bin: Option<String>,
+  /// Print planned install actions without writing files or building
+  #[arg(long)]
+  pub(crate) dry_run: bool,
+}
+
+#[derive(Args, Debug, Clone)]
 pub(crate) struct BuildArgs {
   #[command(flatten)]
   pub(crate) common: CommonBuildOpts,
@@ -183,12 +205,12 @@ pub(crate) struct ResolvedBuildConfig {
   pub(crate) cli_cxx: Option<String>,
 }
 
-impl From<&CommonBuildOpts> for ResolvedBuildConfig {
-  fn from(opts: &CommonBuildOpts) -> Self {
+impl ResolvedBuildConfig {
+  pub(crate) fn from_opts_with_default_profile(opts: &CommonBuildOpts, default_profile: &str) -> Self {
     let profile = if opts.release {
       "release".to_string()
     } else {
-      opts.profile.clone().unwrap_or_else(|| "dev".to_string())
+      opts.profile.clone().unwrap_or_else(|| default_profile.to_string())
     };
 
     Self {
@@ -200,5 +222,11 @@ impl From<&CommonBuildOpts> for ResolvedBuildConfig {
       cli_cc: opts.cc.clone(),
       cli_cxx: opts.cxx.clone(),
     }
+  }
+}
+
+impl From<&CommonBuildOpts> for ResolvedBuildConfig {
+  fn from(opts: &CommonBuildOpts) -> Self {
+    Self::from_opts_with_default_profile(opts, "dev")
   }
 }

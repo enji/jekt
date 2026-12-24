@@ -1,0 +1,296 @@
+use std::collections::BTreeSet;
+use std::ffi::OsStr;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+use walkdir::WalkDir;
+
+use crate::cli::{InstallArgs, ResolvedBuildConfig};
+use crate::manifest::{BinConfig, DepSpec, Manifest, load_manifest, parse_dep_map};
+use crate::pkgconf::write_install_pc_file;
+use crate::scanner::{is_path_excluded, resolve_bin_targets, scan_project_files};
+
+pub(crate) fn resolve_install_prefix(
+  cli_prefix: Option<&Path>,
+  home_os: Option<&OsStr>,
+  cwd: &Path,
+) -> Result<PathBuf, String> {
+  if let Some(prefix) = cli_prefix {
+    return Ok(if prefix.is_absolute() { prefix.to_path_buf() } else { cwd.join(prefix) });
+  }
+  let home = home_os
+    .filter(|home| !home.is_empty())
+    .ok_or_else(|| "HOME is not set or empty; pass --prefix <path> or set HOME to choose an install prefix".to_string())?;
+  Ok(PathBuf::from(home).join(".jekt"))
+}
+
+pub(crate) fn resolve_destdir(cli_destdir: Option<&Path>, env_destdir: Option<&OsStr>) -> Option<PathBuf> {
+  if let Some(destdir) = cli_destdir {
+    return Some(destdir.to_path_buf());
+  }
+  env_destdir.filter(|destdir| !destdir.is_empty()).map(PathBuf::from)
+}
+
+pub(crate) fn join_destdir(destdir: Option<&Path>, prefix: &Path) -> PathBuf {
+  let Some(destdir) = destdir else {
+    return prefix.to_path_buf();
+  };
+  let mut out = destdir.to_path_buf();
+  for component in prefix.components() {
+    match component {
+      Component::RootDir | Component::Prefix(_) | Component::CurDir => {}
+      Component::Normal(part) => out.push(part),
+      Component::ParentDir => out.push(".."),
+    }
+  }
+  out
+}
+
+pub(crate) fn is_dir_in_path(dir: &Path, path_var: Option<&OsStr>) -> bool {
+  let Some(path_var) = path_var else {
+    return false;
+  };
+  let dir_canon = fs::canonicalize(dir).ok();
+  for entry in std::env::split_paths(path_var) {
+    if entry.as_os_str().is_empty() {
+      continue;
+    }
+    if entry.components().eq(dir.components()) {
+      return true;
+    }
+    if let Some(ref canon_dir) = dir_canon
+      && let Ok(entry_canon) = fs::canonicalize(&entry)
+      && &entry_canon == canon_dir
+    {
+      return true;
+    }
+  }
+  false
+}
+
+pub(crate) fn plan_binary_installs(target_dir: &Path, bins: &[BinConfig], stage_prefix: &Path) -> Vec<(PathBuf, PathBuf)> {
+  bins
+    .iter()
+    .map(|bin| (target_dir.join(&bin.name), stage_prefix.join("bin").join(&bin.name)))
+    .collect()
+}
+
+pub(crate) fn plan_library_install(
+  target_dir: &Path,
+  lib_kind: &str,
+  lib_base_name: &str,
+  stage_prefix: &Path,
+) -> Option<(PathBuf, PathBuf)> {
+  let file_name = match lib_kind {
+    "static" => format!("lib{lib_base_name}.a"),
+    "shared" => format!("lib{lib_base_name}.so"),
+    _ => return None,
+  };
+  Some((target_dir.join(&file_name), stage_prefix.join("lib").join(file_name)))
+}
+
+pub(crate) fn plan_header_installs(project_dir: &Path, stage_prefix: &Path, excludes: &[String]) -> Vec<(PathBuf, PathBuf)> {
+  let include_dir = project_dir.join("include");
+  if !include_dir.is_dir() {
+    return Vec::new();
+  }
+  let is_ignored = |path: &Path| {
+    path
+      .file_name()
+      .and_then(|name| name.to_str())
+      .map(|name| matches!(name, "target" | ".git" | "build"))
+      .unwrap_or(false)
+      || is_path_excluded(project_dir, path, excludes)
+  };
+  let mut files = Vec::new();
+  for entry in WalkDir::new(&include_dir)
+    .into_iter()
+    .filter_entry(|entry| !is_ignored(entry.path()))
+    .filter_map(Result::ok)
+  {
+    if !entry.file_type().is_file() {
+      continue;
+    }
+    let source = entry.path();
+    let rel = source.strip_prefix(&include_dir).unwrap_or(source);
+    files.push((source.to_path_buf(), stage_prefix.join("include").join(rel)));
+  }
+  files.sort_by(|left, right| left.0.cmp(&right.0));
+  files
+}
+
+fn active_dependencies(manifest: &Manifest, cfg: &ResolvedBuildConfig) -> (Vec<DepSpec>, Vec<DepSpec>) {
+  let mut pub_deps = parse_dep_map(manifest.dependencies.clone());
+  let mut priv_deps = parse_dep_map(manifest.private_dependencies.clone());
+  let features_map = manifest.features.clone().unwrap_or_default();
+  let mut queue = Vec::new();
+  if !cfg.no_default_features
+    && let Some(defaults) = features_map.get("default")
+  {
+    queue.extend(defaults.clone());
+  }
+  queue.extend(cfg.features.clone());
+  let mut active_features = BTreeSet::new();
+  while let Some(feature) = queue.first().cloned() {
+    queue.remove(0);
+    if !active_features.insert(feature.clone()) {
+      continue;
+    }
+    if let Some(items) = features_map.get(&feature) {
+      for item in items {
+        if features_map.contains_key(item) {
+          queue.push(item.clone());
+        } else if let Some(dep) = pub_deps.get_mut(item) {
+          dep.optional = false;
+        } else if let Some(dep) = priv_deps.get_mut(item) {
+          dep.optional = false;
+        }
+      }
+    }
+  }
+  (
+    pub_deps.into_values().filter(|dep| !dep.optional).collect(),
+    priv_deps.into_values().filter(|dep| !dep.optional).collect(),
+  )
+}
+
+fn set_file_mode(path: &Path, mode: u32) -> Result<(), String> {
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))
+      .map_err(|e| format!("Failed to set permissions on {}: {e}", path.display()))
+  }
+  #[cfg(not(unix))]
+  {
+    let _ = (path, mode);
+    Ok(())
+  }
+}
+
+fn copy_file_with_mode(source: &Path, dest: &Path, mode: u32) -> Result<(), String> {
+  if let Some(parent) = dest.parent() {
+    fs::create_dir_all(parent).map_err(|e| format!("Failed to create install directory {}: {e}", parent.display()))?;
+  }
+  fs::copy(source, dest).map_err(|e| format!("Failed to install {} to {}: {e}", source.display(), dest.display()))?;
+  set_file_mode(dest, mode)
+}
+
+pub(crate) fn install_project(root_dir: &Path, cfg: &ResolvedBuildConfig, args: &InstallArgs) -> Result<(), String> {
+  let manifest = load_manifest(root_dir)?;
+  let excludes = manifest.build.as_ref().map(|build| build.exclude.clone()).unwrap_or_default();
+  let files = scan_project_files(root_dir, &excludes);
+  let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+  let home = std::env::var_os("HOME");
+  let prefix = resolve_install_prefix(args.prefix.as_deref(), home.as_deref(), &cwd)?;
+  let env_destdir = std::env::var_os("DESTDIR");
+  let destdir = resolve_destdir(args.destdir.as_deref(), env_destdir.as_deref());
+  let stage_prefix = join_destdir(destdir.as_deref(), &prefix);
+  let target_dir = root_dir.join("target").join(&cfg.profile);
+
+  let bin_filter = args.bin.is_some();
+  let bin_cfgs = resolve_bin_targets(root_dir, &manifest, &files);
+  let selected_bins = if let Some(ref wanted) = args.bin {
+    match bin_cfgs.iter().find(|bin| bin.name == *wanted) {
+      Some(bin) => vec![bin.clone()],
+      None => return Err(format!("Binary target '{wanted}' not found")),
+    }
+  } else {
+    bin_cfgs
+  };
+
+  let has_lib =
+    manifest.lib.is_some() || files.src_sources.iter().any(|path| path.file_stem().and_then(|s| s.to_str()) == Some("lib"));
+  if !bin_filter && selected_bins.is_empty() && !has_lib {
+    return Err("Nothing to install: no binary targets or library target found".to_string());
+  }
+
+  let lib_cfg = manifest.lib.clone().unwrap_or_default();
+  let lib_base_name = lib_cfg.name.as_deref().unwrap_or(&manifest.package.name).to_string();
+  let lib_kind = if has_lib { lib_cfg.kind.as_str() } else { "none" };
+  let include_dir = root_dir.join("include");
+  let include_exists = include_dir.exists();
+
+  let bin_plan = plan_binary_installs(&target_dir, &selected_bins, &stage_prefix);
+  let lib_plan = if !bin_filter && has_lib {
+    plan_library_install(&target_dir, lib_kind, &lib_base_name, &stage_prefix)
+  } else {
+    None
+  };
+  let header_plan = if !bin_filter && has_lib {
+    plan_header_installs(root_dir, &stage_prefix, &excludes)
+  } else {
+    Vec::new()
+  };
+  let pc_path = if !bin_filter && has_lib && lib_cfg.export_pc {
+    Some(stage_prefix.join("lib").join("pkgconfig").join(format!("{lib_base_name}.pc")))
+  } else {
+    None
+  };
+
+  if args.dry_run {
+    for (source, dest) in &bin_plan {
+      println!("[dry-run] install binary {} -> {}", source.display(), dest.display());
+    }
+    if let Some((source, dest)) = &lib_plan {
+      println!("[dry-run] install library {} -> {}", source.display(), dest.display());
+    }
+    for (source, dest) in &header_plan {
+      println!("[dry-run] install header {} -> {}", source.display(), dest.display());
+    }
+    if let Some(pc_path) = &pc_path {
+      println!("[dry-run] write pkg-config file {}", pc_path.display());
+    }
+    return Ok(());
+  }
+
+  for (source, dest) in &bin_plan {
+    copy_file_with_mode(source, dest, 0o755)?;
+  }
+  if let Some((source, dest)) = &lib_plan {
+    let mode = if lib_kind == "shared" { 0o755 } else { 0o644 };
+    copy_file_with_mode(source, dest, mode)?;
+  }
+  for (source, dest) in &header_plan {
+    copy_file_with_mode(source, dest, 0o644)?;
+  }
+  if pc_path.is_some() {
+    let (active_pub_deps, active_priv_deps) = active_dependencies(&manifest, cfg);
+    let pc_pub: Vec<DepSpec> = active_pub_deps.iter().filter(|dep| dep.use_pkgconf).cloned().collect();
+    let pc_priv: Vec<DepSpec> = active_priv_deps.iter().filter(|dep| dep.use_pkgconf).cloned().collect();
+    let manual_cflags: Vec<String> = active_pub_deps
+      .iter()
+      .filter(|dep| !dep.use_pkgconf)
+      .flat_map(|dep| dep.extra_cflags.clone())
+      .collect();
+    let manual_libs: Vec<String> = active_pub_deps
+      .iter()
+      .filter(|dep| !dep.use_pkgconf)
+      .flat_map(|dep| dep.extra_libs.clone())
+      .collect();
+    write_install_pc_file(
+      &stage_prefix,
+      &prefix,
+      &lib_base_name,
+      manifest.package.description.as_deref(),
+      &manifest.package.version,
+      lib_kind,
+      include_exists,
+      &pc_pub,
+      &pc_priv,
+      &manual_cflags,
+      &manual_libs,
+    )?;
+  }
+
+  if !bin_plan.is_empty() && destdir.is_none() && !is_dir_in_path(&prefix.join("bin"), std::env::var_os("PATH").as_deref()) {
+    let bin_dir = prefix.join("bin");
+    eprintln!(
+      "warning: {} is not in PATH; add it to run installed binaries directly (e.g. export PATH=\"{}$PATH\")",
+      bin_dir.display(),
+      bin_dir.display()
+    );
+  }
+
+  Ok(())
+}

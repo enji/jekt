@@ -1,4 +1,5 @@
 mod cli;
+mod install;
 mod manifest;
 mod ninja;
 mod pkgconf;
@@ -42,17 +43,29 @@ fn main() {
 fn run() -> Result<(), String> {
   let cli = Cli::parse();
 
-  let (common_opts, mode) = match &cli.command {
+  let (common_opts, mode, install_args) = match &cli.command {
     Commands::New(new_args) => return scaffold_new_project(new_args),
     Commands::Init(init_args) => return scaffold_init_project(init_args),
-    Commands::Build(b) => (&b.common, "build"),
-    Commands::Run(r) => (&r.common, "run"),
-    Commands::Test(t) => (&t.common, "test"),
-    Commands::Generate(g) => (&g.common, "generate"),
+    Commands::Build(b) => (&b.common, "build", None),
+    Commands::Run(r) => (&r.common, "run", None),
+    Commands::Test(t) => (&t.common, "test", None),
+    Commands::Generate(g) => (&g.common, "generate", None),
+    Commands::Install(i) => (&i.common, "install", Some(i)),
   };
 
-  let cfg = ResolvedBuildConfig::from(common_opts);
+  let cfg = if mode == "install" {
+    ResolvedBuildConfig::from_opts_with_default_profile(common_opts, "release")
+  } else {
+    ResolvedBuildConfig::from(common_opts)
+  };
   let root_dir = env::current_dir().map_err(|e| e.to_string())?;
+
+  if let Some(args) = install_args
+    && args.dry_run
+  {
+    return crate::install::install_project(&root_dir, &cfg, args);
+  }
+
   let target_dir = root_dir.join("target").join(&cfg.profile);
   let ninja_path = target_dir.join("build.ninja");
   let compdb_path = target_dir.join("compile_commands.json");
@@ -166,6 +179,31 @@ fn run() -> Result<(), String> {
     if !status.success() {
       return Err("Build failed".to_string());
     }
+  } else if mode == "install" {
+    let Some(install_args) = install_args else {
+      return Err("Missing install arguments".to_string());
+    };
+    if let Some(ref wanted_bin) = install_args.bin {
+      let bin_path = if let Some(project) = &generated {
+        project.bin_outputs.iter().find(|(name, _)| name == wanted_bin).map(|(_, path)| path.clone())
+      } else {
+        let manifest = load_manifest(&root_dir)?;
+        let files = scan_project_files(&root_dir, &excludes);
+        resolve_bin_targets(&root_dir, &manifest, &files)
+          .into_iter()
+          .find(|bin| &bin.name == wanted_bin)
+          .map(|bin| target_dir.join(&bin.name))
+      };
+      let Some(bin_path) = bin_path else {
+        return Err(format!("Binary target '{wanted_bin}' not found"));
+      };
+      ninja_cmd.arg(bin_path);
+    }
+    let status = ninja_cmd.status().map_err(|e| format!("Failed to run ninja: {e}"))?;
+    if !status.success() {
+      return Err("Build failed".to_string());
+    }
+    return crate::install::install_project(&root_dir, &cfg, install_args);
   } else {
     // mode == "run"
     let run_args = match &cli.command {
@@ -244,6 +282,7 @@ mod tests {
 
   use super::*;
   use crate::cli::*;
+  use crate::install::*;
   use crate::manifest::*;
   use crate::ninja::*;
   use crate::pkgconf::*;
@@ -706,5 +745,66 @@ mod tests {
         (root.join("src/z/widget.cc"), "widget.moc".to_string()),
       ]
     );
+  }
+
+  #[test]
+  fn install_prefix_resolution_handles_explicit_home_and_missing_home() {
+    let cwd = Path::new("/work/project");
+    assert_eq!(
+      resolve_install_prefix(Some(Path::new("/opt/app")), None, cwd).expect("absolute prefix"),
+      PathBuf::from("/opt/app")
+    );
+    assert_eq!(
+      resolve_install_prefix(Some(Path::new("rel/prefix")), None, cwd).expect("relative prefix"),
+      cwd.join("rel/prefix")
+    );
+    assert_eq!(
+      resolve_install_prefix(None, Some(std::ffi::OsStr::new("/home/alice")), cwd).expect("home prefix"),
+      PathBuf::from("/home/alice").join(".jekt")
+    );
+    assert!(resolve_install_prefix(None, None, cwd).is_err());
+    assert!(resolve_install_prefix(None, Some(std::ffi::OsStr::new("")), cwd).is_err());
+  }
+
+  #[test]
+  fn join_destdir_strips_prefix_root_and_handles_trailing_slashes() {
+    assert_eq!(
+      join_destdir(Some(Path::new("/tmp/stage")), Path::new("/usr/local")),
+      PathBuf::from("/tmp/stage/usr/local")
+    );
+    assert_eq!(
+      join_destdir(Some(Path::new("/tmp/stage/")), Path::new("/usr/local/")),
+      PathBuf::from("/tmp/stage/usr/local")
+    );
+    assert_eq!(join_destdir(None, Path::new("/usr/local")), PathBuf::from("/usr/local"));
+    assert_eq!(
+      join_destdir(Some(Path::new("/tmp/stage")), Path::new("opt/app")),
+      PathBuf::from("/tmp/stage/opt/app")
+    );
+    assert_eq!(
+      resolve_destdir(Some(Path::new("/cli")), Some(std::ffi::OsStr::new("/env"))),
+      Some(PathBuf::from("/cli"))
+    );
+    assert_eq!(
+      resolve_destdir(None, Some(std::ffi::OsStr::new("/env"))),
+      Some(PathBuf::from("/env"))
+    );
+    assert_eq!(resolve_destdir(None, Some(std::ffi::OsStr::new(""))), None);
+    assert_eq!(resolve_destdir(None, None), None);
+  }
+
+  #[test]
+  fn is_dir_in_path_handles_presence_trailing_slash_and_empty_entries() {
+    let tmp = TempDir::new("install-path");
+    let bin = tmp.path().join("bin");
+    fs::create_dir_all(&bin).expect("create bin dir");
+    let present = format!("{}:/nonexistent", bin.display());
+    assert!(is_dir_in_path(&bin, Some(std::ffi::OsStr::new(present.as_str()))));
+    let trailing = format!("{}/", bin.display());
+    assert!(is_dir_in_path(&bin, Some(std::ffi::OsStr::new(trailing.as_str()))));
+    assert!(!is_dir_in_path(&bin, Some(std::ffi::OsStr::new("/nonexistent"))));
+    assert!(!is_dir_in_path(Path::new("."), Some(std::ffi::OsStr::new(""))));
+    assert!(!is_dir_in_path(&bin, Some(std::ffi::OsStr::new(":"))));
+    assert!(!is_dir_in_path(&bin, None));
   }
 }
