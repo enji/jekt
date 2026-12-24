@@ -14,10 +14,11 @@ Guidelines for AI coding agents working on **Jekt**, a Cargo-like C++ and C buil
 
 ```text
 Cargo.toml                  # package "jekt" v0.1.0, edition = "2024"
-src/cli.rs                  # clap derive CLI types (incl. CleanArgs/UninstallArgs/pkg query/edit args) + ResolvedBuildConfig
+src/cli.rs                  # clap derive CLI types (incl. CleanArgs/UninstallArgs/pkg query/edit args, LockArgs) + ResolvedBuildConfig
 src/clean.rs                # clean profile validation, compile_commands symlink check, target removal
 src/install.rs              # install/uninstall planning (InstallPlan/plan_install_targets), staging, copy/remove, .pc
-src/manifest.rs             # Jekt.toml schema, manifest loading, deps, version translation, effective_export_pc + LibConfig default
+src/lockfile.rs             # Stage 1 Jekt.lock schema, deterministic TOML render/parse, diffing, sync + unit tests
+src/manifest.rs             # Jekt.toml schema, manifest loading, deps, version translation, effective_export_pc + LibConfig default, resolve_active_dependency_maps
 src/scaffold.rs             # new/init templates and sanitize_ident
 src/scanner.rs              # extensions, glob excludes, scanning, targets, Qt/.moc detection, fingerprint
 src/pkg_edit.rs             # comment-preserving pkg-add/pkg-remove TOML editing, spec/version/Qt helpers, unit tests
@@ -28,6 +29,7 @@ tests/clean.rs              # 8 integration tests for jekt clean
 tests/export_pc.rs          # 4 integration tests for unified export-pc defaults
 tests/install.rs            # 8 integration tests for jekt install
 tests/items_7_9.rs          # 6 integration tests for items 7-9
+tests/lockfile.rs           # 6 integration tests for Stage 1 Jekt.lock
 tests/pkg_edit.rs           # 6 integration tests for pkg-add/pkg-remove
 tests/pkg_query.rs          # 5 integration tests for pkg-list/pkg-search/pkg-info
 tests/section5_items.rs     # 7 integration tests (items 1-6, Clang ThinLTO)
@@ -38,7 +40,7 @@ spec/manifest.md            # Jekt.toml schema reference
 spec/build-pipeline.md      # build/scanner/Qt/regeneration behavior
 ```
 
-- **Tests:** 32 unit tests (`26` in `src/main.rs`, `6` in `src/pkg_edit.rs`) + 51 integration tests (`8` in `tests/clean.rs`, `4` in `tests/export_pc.rs`, `8` in `tests/install.rs`, `6` in `tests/items_7_9.rs`, `6` in `tests/pkg_edit.rs`, `5` in `tests/pkg_query.rs`, `7` in `tests/section5_items.rs`, `7` in `tests/uninstall.rs`).
+- **Tests:** 37 unit tests (`26` in `src/main.rs`, `6` in `src/pkg_edit.rs`, `5` in `src/lockfile.rs`) + 57 integration tests (`8` in `tests/clean.rs`, `4` in `tests/export_pc.rs`, `8` in `tests/install.rs`, `6` in `tests/items_7_9.rs`, `6` in `tests/lockfile.rs`, `6` in `tests/pkg_edit.rs`, `5` in `tests/pkg_query.rs`, `7` in `tests/section5_items.rs`, `7` in `tests/uninstall.rs`).
 - **Crates:** `clap` (4.5, `derive`), `serde` (1.0, `derive`), `toml` (0.8), `toml_edit` (0.25), `walkdir` (2.5). `toml_edit` is used only for comment-preserving `Jekt.toml` edits in `pkg-add` / `pkg-remove`.
 - **Lockfile hygiene:** `Cargo.lock` is tracked for reproducible builds of this binary crate.
 - **Runtime prerequisites:** `ninja`, `pkgconf` (or pass `--pkgconf pkg-config`), `gcc`/`g++` (or `clang`/`clang++`), `ar`; Qt5/Qt6 `moc`/`uic`/`rcc` for Qt projects.
@@ -53,7 +55,7 @@ spec/build-pipeline.md      # build/scanner/Qt/regeneration behavior
   - Use `snake_case` functions/variables, `PascalCase` types, `UPPER_SNAKE_CASE` constants.
   - Current error type across the modules is `Result<T, String>`; match this style rather than introducing `anyhow` unrequested.
 - **Scaffolded C/C++ style:** C++ defaults to `c++23` with `.cc` / `.hh`; C defaults to `c17` with `.c` / `.h` and `extern "C"` guards.
-- **Keep diffs minimal and focused.** Keep changes within the existing module boundaries (`cli`, `clean`, `install`, `manifest`, `scaffold`, `scanner`, `pkg_edit`, `pkgconf`, `ninja`, `main`) and do not add crate dependencies unless the task calls for it.
+- **Keep diffs minimal and focused.** Keep changes within the existing module boundaries (`cli`, `clean`, `install`, `lockfile`, `manifest`, `scaffold`, `scanner`, `pkg_edit`, `pkgconf`, `ninja`, `main`) and do not add crate dependencies unless the task calls for it.
 - **Tests:** Use unique temp directories with `Drop` cleanup; skip external-tool-dependent checks cleanly with an explicit printed reason.
 - **Cargo.lock:** Do not read `Cargo.lock` wholesale unless the task explicitly edits, updates, or audits Rust dependencies. Exclude `Cargo.lock` from routine git diffs and repo searches to save context tokens (e.g. `git diff -- ':!Cargo.lock'`, `git show -- ':!Cargo.lock'`, `rg --glob '!Cargo.lock'`).
 - **Documentation:** Keep all documentation in English and concise.
@@ -63,10 +65,10 @@ spec/build-pipeline.md      # build/scanner/Qt/regeneration behavior
 - **CLI (`clap` derive):**
   - `jekt new <name> [--template|-t <tpl>] [--lib] [--header-only] [--qt] [--c] [--std c++23] [--c-std c17]`
   - `jekt init [--name <name>] [--force] [scaffold options]`
-  - `jekt build [--release] [--profile <name>] [--features a,b] [--no-default-features] [--force] [--pkgconf <bin>] [--cc <bin>] [--cxx <bin>] [--example <name> | --examples]`
-  - `jekt run [common build opts] [--bin <name> | --example <name>] [-- <args>...]`
-  - `jekt test [common build opts]`
-  - `jekt generate [common build opts]`
+  - `jekt build [--release] [--profile <name>] [--features a,b] [--no-default-features] [--force] [--pkgconf <bin>] [--cc <bin>] [--cxx <bin>] [--locked | --update-lock] [--example <name> | --examples]`
+  - `jekt run [common build opts] [--locked | --update-lock] [--bin <name> | --example <name>] [-- <args>...]`
+  - `jekt test [common build opts] [--locked | --update-lock]`
+  - `jekt generate [common build opts] [--locked | --update-lock]`
   - `jekt install [common build opts] [--prefix <PATH>] [--destdir <PATH>] [--bin <NAME>] [--dry-run]`
   - `jekt clean [--release | --profile <NAME>] [--dry-run]`
   - `jekt uninstall [--prefix <PATH>] [--destdir <PATH>] [--bin <NAME>] [--dry-run]`
@@ -78,7 +80,8 @@ spec/build-pipeline.md      # build/scanner/Qt/regeneration behavior
 - **Install:** defaults to the `release` profile and `$HOME/.jekt`; `--prefix` overrides the prefix, `--destdir`/`DESTDIR` stages under a destdir, `--bin` installs only one binary, and `--dry-run` prints `[dry-run]` plans. A `PATH` warning is printed when installed binaries' `<prefix>/bin` is not in `PATH`.
 - **Clean/uninstall:** `jekt clean` removes full `target/` or one validated profile directory; `jekt uninstall` removes plan-based installed artifacts from the resolved prefix/destdir without Ninja, pkgconf, or fingerprinting. Neither runs build-tree generation.
 - **Read-only pkg queries:** flat `pkg-*` commands work outside a `Jekt.toml` project and never fingerprint, generate Ninja/compdb, invoke Ninja, or write files. Lookup order is `--pkgconf` -> valid local `[toolchain].pkgconf` -> `pkgconf`; `--with-path` prepends to inherited `PKG_CONFIG_PATH`; `pkg-search`/`pkg-list` share `--names-only`, and `pkg-info` supports `--static`.
-- **Manifest package editing:** `pkg-add`/`pkg-remove` (`pkg-rm`) edit `Jekt.toml` with `toml_edit` while preserving comments/formatting; `.pc`/`pkgconf` is the only dependency contract, and manual `pkgconf = false` entries stay hand-edited. `--path` adds `.pc`-exporting local Jekt projects under `[workspace-dependencies]`; neither command runs fingerprinting, Ninja, or build generation.
+- **Manifest package editing:** `pkg-add`/`pkg-remove` (`pkg-rm`) edit `Jekt.toml` with `toml_edit` while preserving comments/formatting; `.pc`/`pkgconf` is the only dependency contract, and manual `pkgconf = false` entries stay hand-edited. `--path` adds `.pc`-exporting local Jekt projects under `[workspace-dependencies]`; neither command runs fingerprinting, Ninja, or build generation. When `Jekt.lock` already exists, verified `pkg-add` and `pkg-remove` update it incrementally; `--dry-run` and `--no-verify` leave it untouched.
+- **Jekt.lock (Stage 1):** tracks `version = 1` plus sorted `[[package]]` entries with `name`, `source` (`pkgconf` or `workspace`), raw `version`, workspace-only relative `path`, and sorted operator-stripped direct `requires`; no `pc_path`, hashes, `cflags`/`libs`, or `Requires.private`, and `pkgconf = false` dependencies are excluded. Serialization is a deterministic hand-written TOML renderer with proper escaping, paired with the existing `toml`/`serde` parser (zero new crates). Default mode creates a missing lockfile and warns on drift without overwriting; `--locked` fails before `build.ninja`/Ninja on missing or drifted locks; `--update-lock` refreshes when missing/different and skips identical rewrites. Sync runs before fingerprint regeneration so explicit lock checks also execute on warm-cache builds; unqueryable `pkgconf` dependencies warn and are skipped during collection. Shared feature activation lives in `resolve_active_dependency_maps` and is reused by `ninja`, `install`, and `lockfile`.
 - **Templates:** `bin`, `lib`, `header-only`, `qt`, `c-bin`, `c-lib`, `mixed`.
 - **Manifest schema and defaults:** see [spec/manifest.md](spec/manifest.md).
 - **Discovery, excludes, compilation, linking, flag quoting, LTO/ar, pkgconf, workspace graph, Qt MOC/UIC/RCC (including inline `.moc`), fingerprinting, regeneration, `compile_commands.json`, and cache-hit target resolution:** see [spec/build-pipeline.md](spec/build-pipeline.md).
@@ -88,7 +91,8 @@ spec/build-pipeline.md      # build/scanner/Qt/regeneration behavior
 - Section 5 items 1–10 from the previous baseline are resolved: LTO/`ar` handling, `$ORIGIN` escaping, `regenerate_ninja` forwarding, cache-hit target fallbacks, workspace cycle/diamond handling, flag tokenization/quoting and glob excludes, inline Qt `.moc` support, pure-Rust Qt tool lookup, and automated unit/integration tests.
 - Inline Qt `.moc` detection covers C++ sources under `src/` with an exact `#include "<stem>.moc"` only. `examples/`, `tests/`, and header-generated `#include "moc_<stem>.cpp"` patterns are out of scope.
 - `jekt install`/`jekt uninstall` use plan-based uninstall without an install manifest, so removed headers or renamed binaries from earlier installs are not tracked; no recursive workspace install and no `rpath` rewriting/`ldconfig`.
-- Optional future work: `Jekt.lock`; redistributing unit tests out of `src/main.rs`; broader Qt inline `.moc` patterns; C++20 modules (`dyndep`); Windows/MSVC adapter.
+- Stage 1 `Jekt.lock` is implemented (`--locked` / `--update-lock`, deterministic renderer/parser, workspace and pkgconf entries, incremental `pkg-add`/`pkg-remove` sync). Unqueryable `pkgconf` dependencies are warned about and skipped during collection; removals still surface as drift against an existing lockfile.
+- Optional future work: Stage 2 `Jekt.lock` (`.pc` SHA-256 hashes and transitive locking); redistributing unit tests out of `src/main.rs`; broader Qt inline `.moc` patterns; C++20 modules (`dyndep`); Windows/MSVC adapter.
 - Clippy: `cargo clippy --all-targets -- -D warnings` must pass with zero warnings.
 
 ## 6. Verification Commands
