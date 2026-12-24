@@ -2517,3 +2517,265 @@ fn run() -> Result<(), String> {
 
   Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  struct TempDir(PathBuf);
+
+  impl TempDir {
+    fn new(tag: &str) -> Self {
+      let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("system clock before epoch")
+        .as_nanos();
+      let pid = std::process::id();
+      let path = env::temp_dir().join(format!("jekt-test-{tag}-{pid}-{nanos}"));
+      fs::create_dir_all(&path).expect("create temp dir");
+      Self(path)
+    }
+
+    fn path(&self) -> &Path {
+      &self.0
+    }
+  }
+
+  impl Drop for TempDir {
+    fn drop(&mut self) {
+      let _ = fs::remove_dir_all(&self.0);
+    }
+  }
+
+  fn write_file(path: &Path, contents: &str) {
+    if let Some(parent) = path.parent() {
+      fs::create_dir_all(parent).expect("create parent dir");
+    }
+    fs::write(path, contents).expect("write temp file");
+  }
+
+  fn parse_manifest(raw: &str) -> Manifest {
+    toml::from_str(raw).expect("parse test manifest")
+  }
+
+  fn minimal_manifest(extra: &str) -> String {
+    format!("[package]\nname = \"demo\"\nversion = \"0.1.0\"\nstd = \"c++23\"\nc-std = \"c17\"\n\n{extra}")
+  }
+
+  fn test_cfg(profile: &str) -> ResolvedBuildConfig {
+    ResolvedBuildConfig {
+      profile: profile.to_string(),
+      features: Vec::new(),
+      no_default_features: false,
+      force_regen: false,
+      pkgconf_bin: "pkgconf".to_string(),
+      cli_cc: None,
+      cli_cxx: None,
+    }
+  }
+
+  fn generate_with_cfg(root: &Path, cfg: &ResolvedBuildConfig) -> Result<GeneratedProject, String> {
+    let mut shared_pc_dirs = Vec::new();
+    let mut workspace_stack = Vec::new();
+    let mut workspace_cache = BTreeMap::new();
+    let mut included_subninjas = HashSet::new();
+    generate_project(
+      root,
+      cfg,
+      &mut shared_pc_dirs,
+      true,
+      &mut workspace_stack,
+      &mut workspace_cache,
+      &mut included_subninjas,
+    )
+  }
+
+  #[test]
+  fn lto_flag_selection_matches_compiler_family() {
+    assert_eq!(LtoSetting::Bool(false).as_flag(true), None);
+    assert_eq!(LtoSetting::Bool(false).as_flag(false), None);
+    assert_eq!(LtoSetting::Bool(true).as_flag(false).as_deref(), Some("-flto"));
+    assert_eq!(LtoSetting::Mode("off".to_string()).as_flag(false), None);
+    assert_eq!(LtoSetting::Mode("false".to_string()).as_flag(true), None);
+    assert_eq!(
+      LtoSetting::Mode("thin".to_string()).as_flag(true).as_deref(),
+      Some("-flto=thin")
+    );
+    assert_eq!(LtoSetting::Mode("thin".to_string()).as_flag(false).as_deref(), Some("-flto"));
+    assert_eq!(
+      LtoSetting::Mode("auto".to_string()).as_flag(false).as_deref(),
+      Some("-flto=auto")
+    );
+    assert_eq!(LtoSetting::Mode("auto".to_string()).as_flag(true).as_deref(), Some("-flto"));
+    assert_eq!(LtoSetting::Mode("full".to_string()).as_flag(false).as_deref(), Some("-flto"));
+  }
+
+  #[test]
+  fn gcc_thin_warning_child() {
+    let Some(root) = env::var_os("JEKT_TEST_GCC_THIN_ROOT") else {
+      return;
+    };
+    generate_with_cfg(&PathBuf::from(root), &test_cfg("release")).expect("generate thin LTO test project");
+  }
+
+  #[test]
+  fn gcc_thin_falls_back_and_warns() {
+    let tmp = TempDir::new("thin-warning");
+    let manifest = minimal_manifest(
+      "[profile.release]\nlto = \"thin\"\n\n[toolchain]\ncc = \"jekt-missing-cc\"\ncxx = \"jekt-missing-cxx\"\n",
+    );
+    write_file(&tmp.path().join("Jekt.toml"), &manifest);
+
+    let exe = env::current_exe().expect("current test executable");
+    let output = Command::new(exe)
+      .args(["--exact", "--nocapture", "tests::gcc_thin_warning_child"])
+      .env("JEKT_TEST_GCC_THIN_ROOT", tmp.path())
+      .output()
+      .expect("run child test");
+    assert!(
+      output.status.success(),
+      "child test failed: {}",
+      String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+      stderr.contains("warning: lto = \"thin\" is not supported by GCC; falling back to -flto"),
+      "expected thin LTO warning, got: {stderr}"
+    );
+    let ninja = fs::read_to_string(tmp.path().join("target/release/build.ninja")).expect("read build.ninja");
+    assert!(ninja.contains("-flto"));
+    assert!(!ninja.contains("-flto=thin"));
+  }
+
+  #[test]
+  fn ar_selection_priority_after_profile_resolution() {
+    let explicit = TempDir::new("ar-explicit");
+    write_file(
+      &explicit.path().join("Jekt.toml"),
+      &minimal_manifest(
+        "[profile.release]\nlto = true\n\n[toolchain]\ncc = \"jekt-missing-cc\"\ncxx = \"jekt-missing-cxx\"\nar = \"custom-ar\"\n",
+      ),
+    );
+    let explicit_project = generate_with_cfg(explicit.path(), &test_cfg("release")).expect("generate explicit ar");
+    let explicit_ninja = fs::read_to_string(explicit_project.ninja_path).expect("read explicit ar ninja");
+    assert!(explicit_ninja.contains("\nar = custom-ar\n"));
+
+    let lto = TempDir::new("ar-lto");
+    write_file(
+      &lto.path().join("Jekt.toml"),
+      &minimal_manifest("[profile.release]\nlto = true\n\n[toolchain]\ncc = \"jekt-missing-cc\"\ncxx = \"jekt-missing-cxx\"\n"),
+    );
+    let lto_project = generate_with_cfg(lto.path(), &test_cfg("release")).expect("generate LTO ar");
+    let lto_ninja = fs::read_to_string(lto_project.ninja_path).expect("read LTO ar ninja");
+    let expected_lto_ar = if find_in_path("gcc-ar").is_some() {
+      "gcc-ar"
+    } else if find_in_path("llvm-ar").is_some() {
+      "llvm-ar"
+    } else {
+      "ar"
+    };
+    assert!(lto_ninja.contains(&format!("\nar = {expected_lto_ar}\n")));
+
+    let no_lto = TempDir::new("ar-no-lto");
+    write_file(
+      &no_lto.path().join("Jekt.toml"),
+      &minimal_manifest(
+        "[profile.release]\nlto = false\n\n[toolchain]\ncc = \"jekt-missing-cc\"\ncxx = \"jekt-missing-cxx\"\n",
+      ),
+    );
+    let no_lto_project = generate_with_cfg(no_lto.path(), &test_cfg("release")).expect("generate non-LTO ar");
+    let no_lto_ninja = fs::read_to_string(no_lto_project.ninja_path).expect("read non-LTO ar ninja");
+    assert!(no_lto_ninja.contains("\nar = ar\n"));
+  }
+
+  #[test]
+  fn quote_ninja_shell_arg_preserves_spaces_and_escapes_specials() {
+    assert_eq!(quote_ninja_shell_arg("plain"), "'plain'");
+    assert_eq!(quote_ninja_shell_arg("two words"), "'two words'");
+    assert_eq!(quote_ninja_shell_arg("a'b"), "'a'\\''b'");
+    assert_eq!(quote_ninja_shell_arg("$HOME"), "'$$HOME'");
+    assert_eq!(quote_ninja_shell_arg("x y$z'q"), "'x y$$z'\\''q'");
+  }
+
+  #[test]
+  fn regenerate_ninja_quotes_forwarded_arguments() {
+    let tmp = TempDir::new("regen-quote");
+    write_file(&tmp.path().join("Jekt.toml"), &minimal_manifest(""));
+    let cfg = ResolvedBuildConfig {
+      profile: "dev".to_string(),
+      features: vec!["feat one".to_string(), "two".to_string()],
+      no_default_features: true,
+      force_regen: false,
+      pkgconf_bin: "pkg$conf".to_string(),
+      cli_cc: Some("cc path$1".to_string()),
+      cli_cxx: Some("cxx'tool".to_string()),
+    };
+    let project = generate_with_cfg(tmp.path(), &cfg).expect("generate regen test project");
+    let ninja = fs::read_to_string(project.ninja_path).expect("read regen build.ninja");
+    let expected = "command = $self_exe generate --profile 'dev' --force --pkgconf 'pkg$$conf' --features 'feat one,two' --no-default-features --cc 'cc path$$1' --cxx 'cxx'\\''tool'";
+    assert!(ninja.contains(expected), "missing quoted regen command in:\n{ninja}");
+  }
+
+  #[test]
+  fn resolve_bin_targets_merges_conventions_and_explicit_bins() {
+    let project_dir = Path::new("/tmp/jekt-resolve-bins");
+    let files = ProjectFiles {
+      src_sources: vec![project_dir.join("src/main.cc")],
+      bin_convention_sources: vec![project_dir.join("src/bin/tool.cc")],
+      ..Default::default()
+    };
+
+    let inferred = resolve_bin_targets(project_dir, &parse_manifest("[package]\nname = \"demo\"\n"), &files);
+    let inferred_names: Vec<&str> = inferred.iter().map(|b| b.name.as_str()).collect();
+    assert_eq!(inferred_names, vec!["demo", "tool"]);
+    assert_eq!(inferred[0].path, "src/main.cc");
+    assert_eq!(inferred[1].path, "src/bin/tool.cc");
+
+    let explicit_manifest =
+      parse_manifest("[package]\nname = \"demo\"\n\n[[bin]]\nname = \"custom\"\npath = \"src/custom.cc\"\n");
+    let explicit = resolve_bin_targets(project_dir, &explicit_manifest, &files);
+    let explicit_names: Vec<&str> = explicit.iter().map(|b| b.name.as_str()).collect();
+    assert_eq!(explicit_names, vec!["custom", "tool"]);
+  }
+
+  #[test]
+  fn resolve_example_targets_includes_discovered_and_explicit_entries() {
+    let tmp = TempDir::new("resolve-examples");
+    write_file(&tmp.path().join("examples/auto.cc"), "int main() { return 0; }\n");
+    write_file(&tmp.path().join("examples/nested/main.cc"), "int main() { return 0; }\n");
+    write_file(&tmp.path().join("override.cc"), "int main() { return 1; }\n");
+    write_file(&tmp.path().join("custom.cc"), "int main() { return 2; }\n");
+    let manifest = parse_manifest(
+      "[package]\nname = \"demo\"\n\n[[example]]\nname = \"custom\"\npath = \"custom.cc\"\n\n[[example]]\nname = \"auto\"\npath = \"override.cc\"\n",
+    );
+    let target_dir = tmp.path().join("target/dev");
+    let entries = resolve_example_targets(tmp.path(), &target_dir, &manifest, &[]);
+    assert_eq!(entries.len(), 3);
+    assert_eq!(entries["auto"].0, tmp.path().join("override.cc"));
+    assert_eq!(entries["auto"].1, target_dir.join("examples/auto"));
+    assert_eq!(entries["custom"].0, tmp.path().join("custom.cc"));
+    assert_eq!(entries["nested"].0, tmp.path().join("examples/nested/main.cc"));
+    assert_eq!(entries["nested"].1, target_dir.join("examples/nested"));
+  }
+
+  #[test]
+  fn resolve_test_targets_includes_explicit_and_overrides_stem_entries() {
+    let project_dir = Path::new("/tmp/jekt-resolve-tests");
+    let target_dir = Path::new("/tmp/jekt-resolve-tests/target/dev");
+    let files = ProjectFiles {
+      test_sources: vec![project_dir.join("tests/basic_test.cc"), project_dir.join("tests/other.cc")],
+      ..Default::default()
+    };
+    let manifest = parse_manifest(
+      "[package]\nname = \"demo\"\n\n[[test]]\nname = \"explicit\"\npath = \"tests/custom.cc\"\n\n[[test]]\nname = \"basic_test\"\npath = \"tests/override.cc\"\n",
+    );
+    let entries = resolve_test_targets(project_dir, target_dir, &manifest, &files);
+    assert_eq!(entries.len(), 3);
+    assert_eq!(entries["basic_test"].0, project_dir.join("tests/override.cc"));
+    assert_eq!(entries["basic_test"].1, target_dir.join("tests/basic_test"));
+    assert_eq!(entries["explicit"].0, project_dir.join("tests/custom.cc"));
+    assert_eq!(entries["explicit"].1, target_dir.join("tests/explicit"));
+    assert_eq!(entries["other"].0, project_dir.join("tests/other.cc"));
+  }
+}
