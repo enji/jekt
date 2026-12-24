@@ -17,7 +17,7 @@ Cargo.toml                  # package "jekt" v0.1.0, edition = "2024"
 src/cli.rs                  # clap derive CLI types (incl. CleanArgs/UninstallArgs/pkg query/edit args) + ResolvedBuildConfig
 src/clean.rs                # clean profile validation, compile_commands symlink check, target removal
 src/install.rs              # install/uninstall planning (InstallPlan/plan_install_targets), staging, copy/remove, .pc
-src/manifest.rs             # Jekt.toml schema, manifest loading, deps, version translation
+src/manifest.rs             # Jekt.toml schema, manifest loading, deps, version translation, effective_export_pc + LibConfig default
 src/scaffold.rs             # new/init templates and sanitize_ident
 src/scanner.rs              # extensions, glob excludes, scanning, targets, Qt/.moc detection, fingerprint
 src/pkg_edit.rs             # comment-preserving pkg-add/pkg-remove TOML editing, spec/version/Qt helpers, unit tests
@@ -25,6 +25,7 @@ src/pkgconf.rs              # pkgconf resolution, shell tokenizer, PATH/tool loo
 src/ninja.rs                # Ninja generation, LTO/ar, quoting/escaping, compdb sync
 src/main.rs                 # mod declarations, main/run orchestration, unit tests
 tests/clean.rs              # 8 integration tests for jekt clean
+tests/export_pc.rs          # 4 integration tests for unified export-pc defaults
 tests/install.rs            # 8 integration tests for jekt install
 tests/items_7_9.rs          # 6 integration tests for items 7-9
 tests/pkg_edit.rs           # 6 integration tests for pkg-add/pkg-remove
@@ -37,7 +38,7 @@ spec/manifest.md            # Jekt.toml schema reference
 spec/build-pipeline.md      # build/scanner/Qt/regeneration behavior
 ```
 
-- **Tests:** 31 unit tests (`25` in `src/main.rs`, `6` in `src/pkg_edit.rs`) + 47 integration tests (`8` in `tests/clean.rs`, `8` in `tests/install.rs`, `6` in `tests/items_7_9.rs`, `6` in `tests/pkg_edit.rs`, `5` in `tests/pkg_query.rs`, `7` in `tests/section5_items.rs`, `7` in `tests/uninstall.rs`).
+- **Tests:** 32 unit tests (`26` in `src/main.rs`, `6` in `src/pkg_edit.rs`) + 51 integration tests (`8` in `tests/clean.rs`, `4` in `tests/export_pc.rs`, `8` in `tests/install.rs`, `6` in `tests/items_7_9.rs`, `6` in `tests/pkg_edit.rs`, `5` in `tests/pkg_query.rs`, `7` in `tests/section5_items.rs`, `7` in `tests/uninstall.rs`).
 - **Crates:** `clap` (4.5, `derive`), `serde` (1.0, `derive`), `toml` (0.8), `toml_edit` (0.25), `walkdir` (2.5). `toml_edit` is used only for comment-preserving `Jekt.toml` edits in `pkg-add` / `pkg-remove`.
 - **Lockfile hygiene:** `Cargo.lock` is tracked for reproducible builds of this binary crate.
 - **Runtime prerequisites:** `ninja`, `pkgconf` (or pass `--pkgconf pkg-config`), `gcc`/`g++` (or `clang`/`clang++`), `ar`; Qt5/Qt6 `moc`/`uic`/`rcc` for Qt projects.
@@ -87,7 +88,7 @@ spec/build-pipeline.md      # build/scanner/Qt/regeneration behavior
 - Section 5 items 1–10 from the previous baseline are resolved: LTO/`ar` handling, `$ORIGIN` escaping, `regenerate_ninja` forwarding, cache-hit target fallbacks, workspace cycle/diamond handling, flag tokenization/quoting and glob excludes, inline Qt `.moc` support, pure-Rust Qt tool lookup, and automated unit/integration tests.
 - Inline Qt `.moc` detection covers C++ sources under `src/` with an exact `#include "<stem>.moc"` only. `examples/`, `tests/`, and header-generated `#include "moc_<stem>.cpp"` patterns are out of scope.
 - `jekt install`/`jekt uninstall` use plan-based uninstall without an install manifest, so removed headers or renamed binaries from earlier installs are not tracked; no recursive workspace install and no `rpath` rewriting/`ldconfig`.
-- Optional future work: `Jekt.lock`; redistributing unit tests out of `src/main.rs`; broader Qt inline `.moc` patterns; C++20 modules (`dyndep`); Windows/MSVC adapter; the `[lib]`-less `src/lib.*` `export-pc` default.
+- Optional future work: `Jekt.lock`; redistributing unit tests out of `src/main.rs`; broader Qt inline `.moc` patterns; C++20 modules (`dyndep`); Windows/MSVC adapter.
 - Clippy: `cargo clippy --all-targets -- -D warnings` must pass with zero warnings.
 
 ## 6. Verification Commands

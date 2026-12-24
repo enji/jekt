@@ -24,7 +24,7 @@ Library target is enabled by an explicit `[lib]` table or by a `src/lib.*` sourc
   - Static output: `target/<profile>/lib<name>.a` (archived with `ar`).
   - Shared output: `target/<profile>/lib<name>.so`; adds `-fPIC` to compile flags and `-shared` when linking.
   - `"header-only"` emits no library binary.
-- `export-pc` (bool, default `true` when `[lib]` exists and the field is omitted): when a library target exists, write `target/<profile>/pkgconfig/<name>.pc` and prepend its directory to `PKG_CONFIG_PATH` for dependency resolution. Live quirk: an auto-detected `src/lib.*` target without a `[lib]` table uses `LibConfig::default()`, so `export_pc` is `false` until `[lib] export-pc = true` is added.
+- `export-pc` (bool, default `true`): when a library target exists, write `target/<profile>/pkgconfig/<name>.pc` and prepend its directory to `PKG_CONFIG_PATH` for dependency resolution. Library targets enabled by `src/lib.*` without a `[lib]` table use `LibConfig::default()` (`kind = "static"`, `export-pc = true`); binary-only projects never export `.pc` (enforced via `effective_export_pc`). Internal-only `src/lib.*` libraries suppress `.pc` generation by adding `[lib]` with `export-pc = false`.
 
 ## `[[bin]]`
 

@@ -99,6 +99,8 @@ jekt pkg-rm fmt libfoo
 
 `pkg-*` commands target `.pc` / `pkgconf` dependencies only. `pkg-add --path <DIR>` accepts `.pc`-exporting Jekt projects and writes them to `[workspace-dependencies]`; manual `pkgconf = false` entries stay hand-edited in `Jekt.toml`.
 
+`src/lib.*` targets without a `[lib]` table default to static libraries with `export-pc = true`; internal-only libraries can add `[lib]` with `export-pc = false` to opt out of `.pc` export.
+
 ### Commands
 
 - `jekt new <name> [--template|-t <tpl>] [--lib] [--header-only] [--qt] [--c] [--std <std>] [--c-std <std>]`
@@ -147,7 +149,7 @@ export LD_LIBRARY_PATH="$HOME/.jekt/lib"  # shared libraries
 cargo test
 ```
 
-The repository contains 31 unit tests and 47 integration tests (`8` in `tests/clean.rs`, `8` in `tests/install.rs`, `6` in `tests/items_7_9.rs`, `6` in `tests/pkg_edit.rs`, `5` in `tests/pkg_query.rs`, `7` in `tests/section5_items.rs`, `7` in `tests/uninstall.rs`).
+The repository contains 32 unit tests and 51 integration tests (`8` in `tests/clean.rs`, `4` in `tests/export_pc.rs`, `8` in `tests/install.rs`, `6` in `tests/items_7_9.rs`, `6` in `tests/pkg_edit.rs`, `5` in `tests/pkg_query.rs`, `7` in `tests/section5_items.rs`, `7` in `tests/uninstall.rs`).
 
 - Integration tests create isolated temporary directories and clean them with `Drop` guards.
 - Checks that depend on external tools (`gcc`/`g++`, `ninja`, `readelf`, `pkgconf`, Qt tools) print an explicit `SKIP` reason instead of passing silently.
