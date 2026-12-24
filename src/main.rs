@@ -1102,6 +1102,24 @@ fn quote_ninja_shell_arg(value: &str) -> String {
   shell_quoted.replace('$', "$$")
 }
 
+fn format_ninja_shell_flags(tokens: &[String]) -> String {
+  tokens
+    .iter()
+    .map(|token| {
+      let needs_quotes = token.is_empty()
+        || token.chars().any(|ch| {
+          ch.is_whitespace()
+            || matches!(
+              ch,
+              '\'' | '"' | '\\' | '$' | '`' | ';' | '&' | '|' | '<' | '>' | '(' | ')' | '*' | '?' | '#' | '~' | '!'
+            )
+        });
+      if needs_quotes { quote_ninja_shell_arg(token) } else { token.clone() }
+    })
+    .collect::<Vec<_>>()
+    .join(" ")
+}
+
 fn compiler_is_clang(bin: &str) -> bool {
   let Ok(output) = Command::new(bin).arg("--version").output() else {
     return false;
@@ -1145,8 +1163,84 @@ fn load_manifest(project_dir: &Path) -> Result<Manifest, String> {
   toml::from_str(&raw).map_err(|e| format!("Failed to parse Jekt.toml: {e}"))
 }
 
-fn split_shell_flags(raw: &str) -> Vec<String> {
-  raw.split_whitespace().map(|s| s.to_string()).collect()
+fn split_shell_flags(raw: &str) -> Result<Vec<String>, String> {
+  #[derive(Clone, Copy, PartialEq, Eq)]
+  enum QuoteState {
+    Unquoted,
+    Single,
+    Double,
+  }
+
+  let mut tokens = Vec::new();
+  let mut current = String::new();
+  let mut in_token = false;
+  let mut state = QuoteState::Unquoted;
+  let mut chars = raw.chars();
+
+  while let Some(ch) = chars.next() {
+    match state {
+      QuoteState::Unquoted => match ch {
+        ch if ch.is_whitespace() => {
+          if in_token {
+            tokens.push(std::mem::take(&mut current));
+            in_token = false;
+          }
+        }
+        '\'' => {
+          state = QuoteState::Single;
+          in_token = true;
+        }
+        '"' => {
+          state = QuoteState::Double;
+          in_token = true;
+        }
+        '\\' => match chars.next() {
+          Some(next) => {
+            current.push(next);
+            in_token = true;
+          }
+          None => return Err("unterminated backslash escape in shell flags".to_string()),
+        },
+        _ => {
+          current.push(ch);
+          in_token = true;
+        }
+      },
+      QuoteState::Single => {
+        if ch == '\'' {
+          state = QuoteState::Unquoted;
+        } else {
+          current.push(ch);
+        }
+      }
+      QuoteState::Double => match ch {
+        '"' => state = QuoteState::Unquoted,
+        '\\' => match chars.next() {
+          Some(next) => {
+            if matches!(next, '"' | '\\' | '$' | '`') {
+              current.push(next);
+            } else {
+              current.push('\\');
+              current.push(next);
+            }
+          }
+          None => return Err("unterminated backslash escape in double-quoted shell flags".to_string()),
+        },
+        _ => current.push(ch),
+      },
+    }
+  }
+
+  match state {
+    QuoteState::Single => Err("unterminated single quote in shell flags".to_string()),
+    QuoteState::Double => Err("unterminated double quote in shell flags".to_string()),
+    QuoteState::Unquoted => {
+      if in_token {
+        tokens.push(current);
+      }
+      Ok(tokens)
+    }
+  }
 }
 
 fn dedup_preserve_order(items: Vec<String>) -> Vec<String> {
@@ -1300,9 +1394,9 @@ impl PkgConfResolver {
       return Err(String::from_utf8_lossy(&libs_out.stderr).trim().to_string());
     }
 
-    let mut cflags = split_shell_flags(&String::from_utf8_lossy(&cflags_out.stdout));
+    let mut cflags = split_shell_flags(&String::from_utf8_lossy(&cflags_out.stdout))?;
     cflags.extend(dep.extra_cflags.clone());
-    let mut libs = split_shell_flags(&String::from_utf8_lossy(&libs_out.stdout));
+    let mut libs = split_shell_flags(&String::from_utf8_lossy(&libs_out.stdout))?;
     libs.extend(dep.extra_libs.clone());
 
     Ok(ResolvedFlags { cflags, libs })
@@ -1712,7 +1806,7 @@ fn generate_project_inner(
     ldflags.push("-Wl,--strip-all".to_string());
   }
   if prof.rpath {
-    ldflags.push("-Wl,-rpath,'$$ORIGIN'".to_string());
+    ldflags.push("-Wl,-rpath,$ORIGIN".to_string());
   }
   ldflags.extend(build_cfg.ldflags.clone());
   ldflags.extend(prof.ldflags.clone());
@@ -1885,11 +1979,11 @@ fn generate_project_inner(
     ninja.push(String::new());
   }
 
-  ninja.push(format!("cflags = {}", cflags.join(" ")));
-  ninja.push(format!("cxxflags = {}", cxxflags.join(" ")));
-  ninja.push(format!("ldflags = {}", ldflags.join(" ")));
-  ninja.push(format!("includes = {}", includes.join(" ")));
-  ninja.push(format!("defines = {}", defines.join(" ")));
+  ninja.push(format!("cflags = {}", format_ninja_shell_flags(&cflags)));
+  ninja.push(format!("cxxflags = {}", format_ninja_shell_flags(&cxxflags)));
+  ninja.push(format!("ldflags = {}", format_ninja_shell_flags(&ldflags)));
+  ninja.push(format!("includes = {}", format_ninja_shell_flags(&includes)));
+  ninja.push(format!("defines = {}", format_ninja_shell_flags(&defines)));
   ninja.push(String::new());
 
   let prefix = pkg_name.replace('-', "_");
@@ -2024,8 +2118,8 @@ fn generate_project_inner(
             escape_ninja(&lib_out.display().to_string()),
             objs_str.join(" ")
           ));
-          ninja.push(format!("  ldflags = {} -shared", ldflags.join(" ")));
-          ninja.push(format!("  libs = {}", so_libs.join(" ")));
+          ninja.push(format!("  ldflags = {} -shared", format_ninja_shell_flags(&ldflags)));
+          ninja.push(format!("  libs = {}", format_ninja_shell_flags(&so_libs)));
         }
         default_targets.push(escape_ninja(&lib_out.display().to_string()));
         ninja.push(String::new());
@@ -2053,12 +2147,12 @@ fn generate_project_inner(
     if !b.cflags.is_empty() {
       let mut merged = cflags.clone();
       merged.extend(b.cflags.clone());
-      ninja.push(format!("  cflags = {}", merged.join(" ")));
+      ninja.push(format!("  cflags = {}", format_ninja_shell_flags(&merged)));
     }
     if !b.cxxflags.is_empty() {
       let mut merged = cxxflags.clone();
       merged.extend(b.cxxflags.clone());
-      ninja.push(format!("  cxxflags = {}", merged.join(" ")));
+      ninja.push(format!("  cxxflags = {}", format_ninja_shell_flags(&merged)));
     }
 
     let mut link_inputs = vec![escape_ninja(&b_obj.display().to_string())];
@@ -2079,9 +2173,9 @@ fn generate_project_inner(
     if !b.ldflags.is_empty() {
       let mut merged = ldflags.clone();
       merged.extend(b.ldflags.clone());
-      ninja.push(format!("  ldflags = {}", merged.join(" ")));
+      ninja.push(format!("  ldflags = {}", format_ninja_shell_flags(&merged)));
     }
-    ninja.push(format!("  libs = {}", all_bin_libs.join(" ")));
+    ninja.push(format!("  libs = {}", format_ninja_shell_flags(&all_bin_libs)));
     default_targets.push(escape_ninja(&b_out.display().to_string()));
     bin_outputs.push((b.name.clone(), b_out));
     ninja.push(String::new());
@@ -2107,7 +2201,7 @@ fn generate_project_inner(
       escape_ninja(&ex_obj.display().to_string()),
       escape_ninja(&ex_src.display().to_string())
     ));
-    ninja.push(format!("  includes = {}", dev_includes.join(" ")));
+    ninja.push(format!("  includes = {}", format_ninja_shell_flags(&dev_includes)));
 
     let mut link_inputs = vec![escape_ninja(&ex_obj.display().to_string())];
     if has_built_lib {
@@ -2124,7 +2218,7 @@ fn generate_project_inner(
       escape_ninja(&ex_out.display().to_string()),
       link_inputs.join(" ")
     ));
-    ninja.push(format!("  libs = {}", dev_libs.join(" ")));
+    ninja.push(format!("  libs = {}", format_ninja_shell_flags(&dev_libs)));
     example_outputs.push((ex_name, ex_out));
     ninja.push(String::new());
   }
@@ -2150,7 +2244,7 @@ fn generate_project_inner(
       escape_ninja(&t_obj.display().to_string()),
       escape_ninja(&t_src.display().to_string())
     ));
-    ninja.push(format!("  includes = {}", dev_includes.join(" ")));
+    ninja.push(format!("  includes = {}", format_ninja_shell_flags(&dev_includes)));
 
     let mut link_inputs = vec![escape_ninja(&t_obj.display().to_string())];
     if has_built_lib {
@@ -2167,7 +2261,7 @@ fn generate_project_inner(
       escape_ninja(&t_out.display().to_string()),
       link_inputs.join(" ")
     ));
-    ninja.push(format!("  libs = {}", dev_libs.join(" ")));
+    ninja.push(format!("  libs = {}", format_ninja_shell_flags(&dev_libs)));
     test_outputs.push(t_out);
     ninja.push(String::new());
   }

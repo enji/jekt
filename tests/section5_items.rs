@@ -148,7 +148,7 @@ fn rpath_escaping_and_binary_runpath() {
   let ninja_path = project_dir.join("target/release/build.ninja");
   let ninja = fs::read_to_string(&ninja_path).expect("read build.ninja for rpath");
   assert!(
-    ninja.contains("-Wl,-rpath,'$$ORIGIN'"),
+    ninja.contains("'-Wl,-rpath,$$ORIGIN'"),
     "expected escaped rpath flag in build.ninja:\n{ninja}"
   );
 
