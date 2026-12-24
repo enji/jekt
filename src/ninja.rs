@@ -45,11 +45,15 @@ pub(crate) fn format_ninja_shell_flags(tokens: &[String]) -> String {
     .join(" ")
 }
 
-pub(crate) fn format_compile_deps(implicit_dep: Option<&Path>, order_dep: &str) -> String {
+pub(crate) fn format_compile_deps(implicit_deps: &[PathBuf], order_dep: &str) -> String {
   let mut result = String::new();
-  if let Some(dep) = implicit_dep {
+  if !implicit_deps.is_empty() {
+    let mut deps: Vec<&PathBuf> = implicit_deps.iter().collect();
+    deps.sort();
+    deps.dedup();
+    let rendered = deps.iter().map(|dep| escape_ninja(&dep.display().to_string())).collect::<Vec<_>>().join(" ");
     result.push_str(" | ");
-    result.push_str(&escape_ninja(&dep.display().to_string()));
+    result.push_str(&rendered);
   }
   result.push_str(order_dep);
   result
@@ -302,6 +306,18 @@ pub(crate) fn generate_project_inner(
 
   let bin_entry_set: HashSet<PathBuf> =
     bin_cfgs.iter().filter_map(|b| fs::canonicalize(project_dir.join(&b.path)).ok()).collect();
+
+  let header_moc_plan = crate::qt::plan_header_moc_inlines(
+    &project_dir,
+    &files.moc_headers,
+    &files.moc_header_includes,
+    &bin_entry_set,
+    &files.example_sources,
+    &files.test_sources,
+  )?;
+  for warning in &header_moc_plan.warnings {
+    eprintln!("{warning}");
+  }
 
   let lib_output: Option<PathBuf> = match lib_kind {
     "static" => Some(target_dir.join(format!("lib{lib_base_name}.a"))),
@@ -587,7 +603,7 @@ pub(crate) fn generate_project_inner(
   let prefix = pkg_name.replace('-', "_");
   let mut generated_ui_headers: Vec<PathBuf> = Vec::new();
   let mut extra_qt_objs: Vec<PathBuf> = Vec::new();
-  let mut inline_moc_info: BTreeMap<PathBuf, (PathBuf, PathBuf)> = BTreeMap::new();
+  let mut inline_moc_info: BTreeMap<PathBuf, (Vec<PathBuf>, PathBuf)> = BTreeMap::new();
 
   // Qt code generation steps (UIC / MOC / RCC)
   if qt_tools.is_some() {
@@ -610,6 +626,9 @@ pub(crate) fn generate_project_inner(
     };
 
     for hdr in &files.moc_headers {
+      if header_moc_plan.suppressed_headers.contains(hdr) {
+        continue;
+      }
       let rel = hdr.strip_prefix(&project_dir).unwrap_or(hdr);
       let flat_id = rel.with_extension("").display().to_string().replace(['/', '\\', '-'], "_");
       let moc_cc = qt_gen_dir.join("moc").join(format!("moc_{flat_id}.cc"));
@@ -639,7 +658,23 @@ pub(crate) fn generate_project_inner(
         escape_ninja(&src.display().to_string())
       ));
       let key = fs::canonicalize(src).unwrap_or_else(|_| src.clone());
-      inline_moc_info.insert(key, (moc_out, moc_dir));
+      let entry = inline_moc_info.entry(key).or_insert_with(|| (Vec::new(), moc_dir.clone()));
+      entry.0.push(moc_out);
+    }
+
+    for assignment in &header_moc_plan.assignments {
+      let rel = assignment.source.strip_prefix(&project_dir).unwrap_or(&assignment.source);
+      let flat_id = rel.with_extension("").display().to_string().replace(['/', '\\', '-'], "_");
+      let moc_dir = qt_gen_dir.join("moc_inline").join(&flat_id);
+      let moc_out = moc_dir.join(&assignment.include);
+      ninja.push(format!(
+        "build {}: qt_moc_{prefix} {}",
+        escape_ninja(&moc_out.display().to_string()),
+        escape_ninja(&assignment.header.display().to_string())
+      ));
+      let key = fs::canonicalize(&assignment.source).unwrap_or_else(|_| assignment.source.clone());
+      let entry = inline_moc_info.entry(key).or_insert_with(|| (Vec::new(), moc_dir.clone()));
+      entry.0.push(moc_out);
     }
 
     for qrc in &files.qrc_files {
@@ -694,7 +729,10 @@ pub(crate) fn generate_project_inner(
     let rule = compile_rule_for(src);
     let src_key = fs::canonicalize(src).unwrap_or_else(|_| src.clone());
     let inline_moc = inline_moc_info.get(&src_key);
-    let order_dep = format_compile_deps(inline_moc.map(|(moc_out, _)| moc_out.as_path()), &ui_order_dep);
+    let order_dep = format_compile_deps(
+      inline_moc.map(|(outputs, _)| outputs.as_slice()).unwrap_or(&[]),
+      &ui_order_dep,
+    );
     ninja.push(format!(
       "build {}: {rule} {}{order_dep}",
       escape_ninja(&obj.display().to_string()),
@@ -766,7 +804,10 @@ pub(crate) fn generate_project_inner(
     let bin_uses_cxx = shared_has_cxx || is_cpp_file(&b_src);
     let b_src_key = fs::canonicalize(&b_src).unwrap_or_else(|_| b_src.clone());
     let inline_moc = inline_moc_info.get(&b_src_key);
-    let order_dep = format_compile_deps(inline_moc.map(|(moc_out, _)| moc_out.as_path()), &ui_order_dep);
+    let order_dep = format_compile_deps(
+      inline_moc.map(|(outputs, _)| outputs.as_slice()).unwrap_or(&[]),
+      &ui_order_dep,
+    );
 
     ninja.push(format!(
       "build {}: {crule} {}{order_dep}",
@@ -832,7 +873,10 @@ pub(crate) fn generate_project_inner(
     let ex_uses_cxx = shared_has_cxx || is_cpp_file(&ex_src);
     let ex_src_key = fs::canonicalize(&ex_src).unwrap_or_else(|_| ex_src.clone());
     let inline_moc = inline_moc_info.get(&ex_src_key);
-    let order_dep = format_compile_deps(inline_moc.map(|(moc_out, _)| moc_out.as_path()), &ui_order_dep);
+    let order_dep = format_compile_deps(
+      inline_moc.map(|(outputs, _)| outputs.as_slice()).unwrap_or(&[]),
+      &ui_order_dep,
+    );
 
     ninja.push(format!(
       "build {}: {crule} {}{order_dep}",
@@ -885,7 +929,10 @@ pub(crate) fn generate_project_inner(
     let test_uses_cxx = shared_has_cxx || is_cpp_file(&t_src);
     let t_src_key = fs::canonicalize(&t_src).unwrap_or_else(|_| t_src.clone());
     let inline_moc = inline_moc_info.get(&t_src_key);
-    let order_dep = format_compile_deps(inline_moc.map(|(moc_out, _)| moc_out.as_path()), &ui_order_dep);
+    let order_dep = format_compile_deps(
+      inline_moc.map(|(outputs, _)| outputs.as_slice()).unwrap_or(&[]),
+      &ui_order_dep,
+    );
 
     ninja.push(format!(
       "build {}: {crule} {}{order_dep}",
@@ -1212,12 +1259,20 @@ mod tests {
 
   #[test]
   fn format_compile_deps_orders_implicit_before_order_only() {
-    let moc = Path::new("/tmp/demo.moc");
+    let moc = PathBuf::from("/tmp/demo.moc");
+    let other = PathBuf::from("/tmp/other.moc");
     let ui = " || /tmp/ui_ui.h";
-    assert_eq!(format_compile_deps(None, ""), "");
-    assert_eq!(format_compile_deps(Some(moc), ""), " | /tmp/demo.moc");
-    assert_eq!(format_compile_deps(None, ui), " || /tmp/ui_ui.h");
-    assert_eq!(format_compile_deps(Some(moc), ui), " | /tmp/demo.moc || /tmp/ui_ui.h");
+    assert_eq!(format_compile_deps(&[], ""), "");
+    assert_eq!(format_compile_deps(std::slice::from_ref(&moc), ""), " | /tmp/demo.moc");
+    assert_eq!(format_compile_deps(&[], ui), " || /tmp/ui_ui.h");
+    assert_eq!(
+      format_compile_deps(std::slice::from_ref(&moc), ui),
+      " | /tmp/demo.moc || /tmp/ui_ui.h"
+    );
+    assert_eq!(
+      format_compile_deps(&[other.clone(), moc.clone(), moc.clone()], ui),
+      " | /tmp/demo.moc /tmp/other.moc || /tmp/ui_ui.h"
+    );
   }
 
   #[test]
@@ -1309,5 +1364,94 @@ devpkg = ">= 1.0"
         "missing moc include for {source_rel}: {include_line}"
       );
     }
+  }
+
+  #[test]
+  fn header_moc_inlining_suppresses_standalone_and_merges_inline_outputs() {
+    let tmp = TempDir::new("qt-header-inline");
+    let project = tmp.path().join("project");
+    let tools = tmp.path().join("tools");
+    fs::create_dir_all(&tools).expect("create tools dir");
+    for tool in ["moc", "uic", "rcc"] {
+      write_file_with_mode(&tools.join(tool), "#!/bin/sh\nexit 0\n", 0o755);
+    }
+    let fake = tmp.path().join("fake-pkgconf");
+    write_file_with_mode(
+      &fake,
+      &format!(
+        "#!/bin/sh\ncase \"$1\" in\n  --variable=*) echo '{}'; exit 0 ;;\n  --cflags) exit 0 ;;\n  --libs) exit 0 ;;\n  *) exit 0 ;;\nesac\n",
+        tools.display()
+      ),
+      0o755,
+    );
+    write_file(
+      &project.join("Jekt.toml"),
+      r#"[package]
+name = "qthdr"
+version = "0.1.0"
+std = "c++17"
+c-std = "c17"
+
+[qt]
+enabled = true
+version = "6"
+modules = ["Core"]
+"#,
+    );
+    write_file(
+      &project.join("src/widget.h"),
+      "class Widget : public QObject {\n  Q_OBJECT\npublic:\n  Widget() = default;\n};\n",
+    );
+    write_file(
+      &project.join("src/widget.cpp"),
+      "#include \"widget.h\"\nclass Local : public QObject {\n  Q_OBJECT\npublic:\n  Local() = default;\n};\n#include \"widget.moc\"\n#include \"moc_widget.cpp\"\n",
+    );
+    let mut cfg = test_cfg("dev");
+    cfg.pkgconf_bin = fake.to_string_lossy().into_owned();
+    let generated = generate_with_cfg(&project, &cfg).expect("generate header inline MOC edges");
+    let ninja = fs::read_to_string(&generated.ninja_path).expect("read build.ninja");
+    let project_canon = fs::canonicalize(&project).expect("canonical project");
+    let moc_dir = project_canon.join("target/dev/qt/moc_inline/src_widget");
+    let inline_moc = moc_dir.join("widget.moc");
+    let header_inline = moc_dir.join("moc_widget.cpp");
+    let standalone = project_canon.join("target/dev/qt/moc/moc_src_widget.cc");
+    let standalone_obj = project_canon.join("target/dev/obj/qthdr/qt_moc/moc_src_widget.o");
+    assert!(
+      !ninja.contains(&standalone.display().to_string()),
+      "standalone moc cc must be suppressed:\n{ninja}"
+    );
+    assert!(
+      !ninja.contains(&standalone_obj.display().to_string()),
+      "standalone moc obj must be absent:\n{ninja}"
+    );
+    assert!(
+      ninja.contains(&format!(
+        "build {}: qt_moc_qthdr {}",
+        header_inline.display(),
+        project_canon.join("src/widget.h").display()
+      )),
+      "missing header inline edge:\n{ninja}"
+    );
+    assert!(
+      ninja.contains(&format!(
+        "build {}: qt_moc_qthdr {}",
+        inline_moc.display(),
+        project_canon.join("src/widget.cpp").display()
+      )),
+      "missing source inline edge:\n{ninja}"
+    );
+    let lines: Vec<&str> = ninja.lines().collect();
+    let edge_index = lines
+      .iter()
+      .position(|line| line.contains("src/widget.cpp") && line.contains(": cxx_compile"))
+      .expect("source compile edge");
+    assert!(
+      lines[edge_index].contains(&format!(" | {} {}", header_inline.display(), inline_moc.display())),
+      "unexpected implicit deps: {}",
+      lines[edge_index]
+    );
+    let include_line = lines.get(edge_index + 1).expect("includes override");
+    let include_flag = format!("-I{}", moc_dir.display());
+    assert_eq!(include_line.matches(&include_flag).count(), 1, "{include_line}");
   }
 }

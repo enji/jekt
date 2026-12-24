@@ -16,14 +16,15 @@ pub(crate) const HDR_EXTS: &[&str] = &["hpp", "hh", "hxx", "h++", "H", "h"];
 
 #[derive(Debug, Default)]
 pub(crate) struct ProjectFiles {
-  pub(crate) src_sources: Vec<PathBuf>,            // src/**/*.{c,cc,cpp,cxx,...}
-  pub(crate) bin_convention_sources: Vec<PathBuf>, // src/bin/*.{c,cc,cpp,cxx,...}
-  pub(crate) moc_headers: Vec<PathBuf>,            // Headers containing Q_OBJECT / Q_GADGET / Q_NAMESPACE
-  pub(crate) moc_inline: Vec<(PathBuf, String)>,   // C++ sources with Q_OBJECT and #include "<stem>.moc"
-  pub(crate) ui_files: Vec<PathBuf>,               // *.ui
-  pub(crate) qrc_files: Vec<PathBuf>,              // *.qrc
-  pub(crate) example_sources: Vec<PathBuf>,        // examples/*.{c,cc,...} and examples/*/main.{c,cc,...}
-  pub(crate) test_sources: Vec<PathBuf>,           // tests/**/*.{c,cc,cpp,cxx,...}
+  pub(crate) src_sources: Vec<PathBuf>,                        // src/**/*.{c,cc,cpp,cxx,...}
+  pub(crate) bin_convention_sources: Vec<PathBuf>,             // src/bin/*.{c,cc,cpp,cxx,...}
+  pub(crate) moc_headers: Vec<PathBuf>,                        // Headers containing Q_OBJECT / Q_GADGET / Q_NAMESPACE
+  pub(crate) moc_header_includes: Vec<(PathBuf, Vec<String>)>, // C++ sources including moc_<stem>.cpp
+  pub(crate) moc_inline: Vec<(PathBuf, String)>,               // C++ sources with Q_OBJECT and #include "<stem>.moc"
+  pub(crate) ui_files: Vec<PathBuf>,                           // *.ui
+  pub(crate) qrc_files: Vec<PathBuf>,                          // *.qrc
+  pub(crate) example_sources: Vec<PathBuf>,                    // examples/*.{c,cc,...} and examples/*/main.{c,cc,...}
+  pub(crate) test_sources: Vec<PathBuf>,                       // tests/**/*.{c,cc,cpp,cxx,...}
 }
 
 pub(crate) fn has_ext(path: &Path, exts: &[&str]) -> bool {
@@ -188,10 +189,14 @@ pub(crate) fn scan_project_files(project_dir: &Path, excludes: &[String]) -> Pro
         } else {
           files.src_sources.push(p.to_path_buf());
         }
-        if is_cpp_file(p)
-          && let Some(included) = crate::qt::detect_inline_moc(p)
-        {
-          files.moc_inline.push((p.to_path_buf(), included));
+        if is_cpp_file(p) {
+          if let Some(included) = crate::qt::detect_inline_moc(p) {
+            files.moc_inline.push((p.to_path_buf(), included));
+          }
+          let header_includes = crate::qt::detect_header_moc_includes(p);
+          if !header_includes.is_empty() {
+            files.moc_header_includes.push((p.to_path_buf(), header_includes));
+          }
         }
       } else if has_ext(p, HDR_EXTS) {
         if crate::qt::contains_qt_macro(p) {
@@ -241,10 +246,14 @@ pub(crate) fn scan_project_files(project_dir: &Path, excludes: &[String]) -> Pro
     .map(|(_, src, _)| src)
     .collect();
   for src in &example_sources {
-    if is_cpp_file(src)
-      && let Some(included) = crate::qt::detect_inline_moc(src)
-    {
-      files.moc_inline.push((src.clone(), included));
+    if is_cpp_file(src) {
+      if let Some(included) = crate::qt::detect_inline_moc(src) {
+        files.moc_inline.push((src.clone(), included));
+      }
+      let header_includes = crate::qt::detect_header_moc_includes(src);
+      if !header_includes.is_empty() {
+        files.moc_header_includes.push((src.clone(), header_includes));
+      }
     }
   }
   files.example_sources = example_sources;
@@ -256,10 +265,14 @@ pub(crate) fn scan_project_files(project_dir: &Path, excludes: &[String]) -> Pro
       let p = entry.path();
       if p.is_file() && has_ext(p, SOURCE_EXTS) {
         files.test_sources.push(p.to_path_buf());
-        if is_cpp_file(p)
-          && let Some(included) = crate::qt::detect_inline_moc(p)
-        {
-          files.moc_inline.push((p.to_path_buf(), included));
+        if is_cpp_file(p) {
+          if let Some(included) = crate::qt::detect_inline_moc(p) {
+            files.moc_inline.push((p.to_path_buf(), included));
+          }
+          let header_includes = crate::qt::detect_header_moc_includes(p);
+          if !header_includes.is_empty() {
+            files.moc_header_includes.push((p.to_path_buf(), header_includes));
+          }
         }
       }
     }
@@ -268,6 +281,9 @@ pub(crate) fn scan_project_files(project_dir: &Path, excludes: &[String]) -> Pro
   files.src_sources.sort();
   files.bin_convention_sources.sort();
   files.moc_headers.sort();
+  files.moc_headers.dedup();
+  files.moc_header_includes.sort_by(|left, right| left.0.cmp(&right.0));
+  files.moc_header_includes.dedup_by(|left, right| left.0 == right.0);
   files.moc_inline.sort();
   files.moc_inline.dedup_by(|a, b| a.0 == b.0);
   files.ui_files.sort();
@@ -381,6 +397,7 @@ pub(crate) fn compute_state_fingerprint(
     files.src_sources.hash(hasher);
     files.bin_convention_sources.hash(hasher);
     files.moc_headers.hash(hasher);
+    files.moc_header_includes.hash(hasher);
     files.moc_inline.hash(hasher);
     files.ui_files.hash(hasher);
     files.qrc_files.hash(hasher);
@@ -622,5 +639,71 @@ mod tests {
     assert_ne!(test_without_include, test_with_include);
     write_file(&test, "class T { Q_OBJECT };\n");
     assert_eq!(fingerprint(), test_without_include);
+  }
+
+  #[test]
+  fn scan_project_files_collects_header_moc_includes_and_dedups_headers() {
+    let tmp = TempDir::new("header-moc-scan");
+    let root = tmp.path();
+    write_file(&root.join("src/widget.h"), "class W { Q_OBJECT };\n");
+    write_file(&root.join("include/other.hpp"), "class O { Q_GADGET };\n");
+    write_file(&root.join("src/plain.h"), "class P {};\n");
+    write_file(&root.join("src/widget.cpp"), "#include \"moc_widget.cpp\"\n");
+    write_file(&root.join("examples/demo.cpp"), "#include \"moc_widget.cpp\"\n");
+    write_file(&root.join("tests/sub/test.cpp"), "#include \"moc_widget.cpp\"\n");
+    write_file(&root.join("tests/ignore.c"), "#include \"moc_widget.cpp\"\n");
+
+    let files = scan_project_files(root, &[]);
+    assert_eq!(
+      files.moc_headers,
+      vec![root.join("include/other.hpp"), root.join("src/widget.h")]
+    );
+    assert!(files.moc_headers.windows(2).all(|pair| pair[0] < pair[1]));
+    assert_eq!(
+      files.moc_header_includes,
+      vec![
+        (root.join("examples/demo.cpp"), vec!["moc_widget.cpp".to_string()]),
+        (root.join("src/widget.cpp"), vec!["moc_widget.cpp".to_string()]),
+        (root.join("tests/sub/test.cpp"), vec!["moc_widget.cpp".to_string()]),
+      ]
+    );
+  }
+
+  #[test]
+  fn compute_state_fingerprint_tracks_header_moc_includes() {
+    let tmp = TempDir::new("header-moc-fp");
+    let root = tmp.path();
+    write_file(&root.join("Jekt.toml"), "[package]\nname = \"hfp\"\nversion = \"0.1.0\"\n");
+    let cfg = ResolvedBuildConfig {
+      profile: "dev".to_string(),
+      features: Vec::new(),
+      no_default_features: false,
+      force_regen: false,
+      pkgconf_bin: "pkgconf".to_string(),
+      cli_cc: None,
+      cli_cxx: None,
+    };
+    let fingerprint = || {
+      let mut visited = HashSet::new();
+      compute_state_fingerprint(root, &cfg, &mut visited).expect("compute fingerprint")
+    };
+    let header = root.join("src/widget.h");
+    let source = root.join("src/widget.cpp");
+    write_file(&header, "class W {};\n");
+    write_file(&source, "int widget() { return 1; }\n");
+    let initial = fingerprint();
+
+    write_file(&header, "class W { Q_OBJECT };\n");
+    let with_macro = fingerprint();
+    assert_ne!(with_macro, initial);
+
+    write_file(&source, "int widget() { return 1; }\n#include \"moc_widget.cpp\"\n");
+    let with_include = fingerprint();
+    assert_ne!(with_include, with_macro);
+
+    write_file(&source, "int widget() { return 1; }\n");
+    assert_eq!(fingerprint(), with_macro);
+    write_file(&header, "class W {};\n");
+    assert_eq!(fingerprint(), initial);
   }
 }

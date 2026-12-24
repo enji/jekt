@@ -124,6 +124,15 @@ fn assert_success(label: &str, output: &Output) {
   );
 }
 
+fn assert_failure(label: &str, output: &Output) {
+  assert!(
+    !output.status.success(),
+    "{label} unexpectedly succeeded\nstdout:\n{}\nstderr:\n{}",
+    String::from_utf8_lossy(&output.stdout),
+    String::from_utf8_lossy(&output.stderr)
+  );
+}
+
 fn write_project(project: &Path, name: &str) {
   write_file(
     &project.join("Jekt.toml"),
@@ -354,4 +363,343 @@ fn warm_cache_adds_and_removes_example_inline_moc() {
   let restored_ninja = fs::read_to_string(&ninja_path).expect("read restored build.ninja");
   assert_eq!(restored_state, plain_state);
   assert!(!restored_ninja.contains(&moc_path.display().to_string()));
+}
+
+#[test]
+fn pimpl_header_moc_inline_suppresses_standalone_and_links() {
+  let test_name = "pimpl_header_moc_inline_suppresses_standalone_and_links";
+  if !require_qt5(test_name) {
+    return;
+  }
+  let tmp = TempDir::new("pimpl");
+  let project = tmp.path().join("project");
+  write_file(
+    &project.join("Jekt.toml"),
+    "[package]\nname = \"qthdr\"\nversion = \"0.1.0\"\nstd = \"c++17\"\nc-std = \"c17\"\n\n[lib]\nkind = \"static\"\n\n[qt]\nenabled = true\nversion = \"5\"\nmodules = [\"Core\"]\n",
+  );
+  write_file(
+    &project.join("src/widget.h"),
+    "#pragma once\n#include <QObject>\n#include <memory>\nclass WidgetPrivate;\nclass Widget : public QObject {\n  Q_OBJECT\npublic:\n  explicit Widget(QObject* parent = nullptr);\n  ~Widget();\n  int value() const;\nprivate:\n  std::unique_ptr<WidgetPrivate> d;\n};\n",
+  );
+  write_file(
+    &project.join("src/widget.cpp"),
+    "#include \"widget.h\"\nclass WidgetPrivate {\npublic:\n  int value = 42;\n};\nWidget::Widget(QObject* parent) : QObject(parent), d(std::make_unique<WidgetPrivate>()) {}\nWidget::~Widget() = default;\nint Widget::value() const { return d->value; }\n#include \"moc_widget.cpp\"\n",
+  );
+  write_file(
+    &project.join("src/main.cpp"),
+    "#include \"widget.h\"\n#include <iostream>\nint main() {\n  Widget w;\n  std::cout << \"pimpl-\" << w.value() << \"\\n\";\n  return w.value() == 42 ? 0 : 1;\n}\n",
+  );
+
+  let output = jekt(&project).arg("generate").output().expect("generate pimpl");
+  assert_success("pimpl generate", &output);
+  let ninja = fs::read_to_string(project.join("target/dev/build.ninja")).expect("read build.ninja");
+  let standalone = project.join("target/dev/qt/moc/moc_src_widget.cc");
+  let inline_moc = project.join("target/dev/qt/moc_inline/src_widget/moc_widget.cpp");
+  assert!(
+    !ninja.contains(&standalone.display().to_string()),
+    "standalone moc must be suppressed:\n{ninja}"
+  );
+  assert!(
+    ninja.contains(&format!(
+      "build {}: qt_moc_qthdr {}",
+      inline_moc.display(),
+      project.join("src/widget.h").display()
+    )),
+    "missing header inline edge:\n{ninja}"
+  );
+  assert_implicit_moc_edge(&ninja, "src/widget.cpp", &inline_moc);
+  let compdb = fs::read_to_string(project.join("target/dev/compile_commands.json")).expect("read compdb");
+  let entry = compdb.split('{').find(|chunk| chunk.contains("src/widget.cpp")).expect("widget compile entry");
+  assert!(
+    entry.contains(&format!("-I{}", inline_moc.parent().expect("moc dir").display())),
+    "missing moc include in compdb: {entry}"
+  );
+  assert!(
+    !compdb.contains("moc_widget.cpp"),
+    "inlined header moc must not be a TU:\n{compdb}"
+  );
+
+  let run = jekt(&project).arg("run").output().expect("run pimpl");
+  assert_success("pimpl run", &run);
+  assert!(
+    String::from_utf8_lossy(&run.stdout).contains("pimpl-42"),
+    "stdout:\n{}",
+    String::from_utf8_lossy(&run.stdout)
+  );
+}
+
+#[test]
+fn same_stem_header_and_cpp_and_two_header_mocs_build_live() {
+  let test_name = "same_stem_header_and_cpp_and_two_header_mocs_build_live";
+  if !require_qt5(test_name) {
+    return;
+  }
+  let tmp = TempDir::new("multi-moc");
+  let same = tmp.path().join("same");
+  write_file(
+    &same.join("Jekt.toml"),
+    "[package]\nname = \"qtsamehdr\"\nversion = \"0.1.0\"\nstd = \"c++17\"\nc-std = \"c17\"\n\n[qt]\nenabled = true\nversion = \"5\"\nmodules = [\"Core\"]\n",
+  );
+  write_file(
+    &same.join("src/widget.h"),
+    "#pragma once\n#include <QObject>\nclass Widget : public QObject {\n  Q_OBJECT\npublic:\n  Widget() = default;\n};\n",
+  );
+  write_file(
+    &same.join("src/widget.cpp"),
+    "#include \"widget.h\"\nclass Local : public QObject {\n  Q_OBJECT\npublic:\n  Local() = default;\n};\n#include \"widget.moc\"\n#include \"moc_widget.cpp\"\n",
+  );
+  write_file(
+    &same.join("src/main.cpp"),
+    "#include \"widget.h\"\nint main() { return 0; }\n",
+  );
+  let output = jekt(&same).arg("build").output().expect("build same-stem project");
+  assert_success("same-stem build", &output);
+  let ninja = fs::read_to_string(same.join("target/dev/build.ninja")).expect("read same ninja");
+  let widget_moc = same.join("target/dev/qt/moc_inline/src_widget/widget.moc");
+  let header_moc = same.join("target/dev/qt/moc_inline/src_widget/moc_widget.cpp");
+  assert!(!ninja.contains(&same.join("target/dev/qt/moc/moc_src_widget.cc").display().to_string()));
+  assert!(ninja.contains(&format!("build {}: qt_moc_", widget_moc.display())));
+  assert!(ninja.contains(&format!("build {}: qt_moc_", header_moc.display())));
+  let edge = find_compile_edge(&ninja, "src/widget.cpp");
+  assert!(
+    edge.contains(&format!(" | {} {}", header_moc.display(), widget_moc.display())),
+    "unexpected same-stem edge: {edge}"
+  );
+
+  let two = tmp.path().join("two");
+  write_file(
+    &two.join("Jekt.toml"),
+    "[package]\nname = \"qttwo\"\nversion = \"0.1.0\"\nstd = \"c++17\"\nc-std = \"c17\"\n\n[lib]\nkind = \"static\"\n\n[qt]\nenabled = true\nversion = \"5\"\nmodules = [\"Core\"]\n",
+  );
+  write_file(
+    &two.join("src/a.h"),
+    "#pragma once\n#include <QObject>\nclass A : public QObject { Q_OBJECT public: A() = default; };\n",
+  );
+  write_file(
+    &two.join("src/b.h"),
+    "#pragma once\n#include <QObject>\nclass B : public QObject { Q_OBJECT public: B() = default; };\n",
+  );
+  write_file(
+    &two.join("src/ab.cpp"),
+    "#include \"a.h\"\n#include \"b.h\"\n#include \"moc_a.cpp\"\n#include \"moc_b.cpp\"\n",
+  );
+  let output = jekt(&two).arg("build").output().expect("build two-header project");
+  assert_success("two-header build", &output);
+  let ninja = fs::read_to_string(two.join("target/dev/build.ninja")).expect("read two ninja");
+  let a_moc = two.join("target/dev/qt/moc_inline/src_ab/moc_a.cpp");
+  let b_moc = two.join("target/dev/qt/moc_inline/src_ab/moc_b.cpp");
+  let edge = find_compile_edge(&ninja, "src/ab.cpp");
+  assert!(
+    edge.contains(&format!(" | {} {}", a_moc.display(), b_moc.display())),
+    "unexpected two-header edge: {edge}"
+  );
+  assert!(!ninja.contains(&two.join("target/dev/qt/moc/moc_src_a.cc").display().to_string()));
+  assert!(!ninja.contains(&two.join("target/dev/qt/moc/moc_src_b.cc").display().to_string()));
+}
+
+#[test]
+fn path_qualified_and_same_directory_header_mocs_resolve_live() {
+  let test_name = "path_qualified_and_same_directory_header_mocs_resolve_live";
+  if !require_qt5(test_name) {
+    return;
+  }
+  let tmp = TempDir::new("qualified");
+  let project = tmp.path().join("project");
+  write_file(
+    &project.join("Jekt.toml"),
+    "[package]\nname = \"qtqual\"\nversion = \"0.1.0\"\nstd = \"c++17\"\nc-std = \"c17\"\n\n[lib]\nkind = \"static\"\n\n[qt]\nenabled = true\nversion = \"5\"\nmodules = [\"Core\"]\n",
+  );
+  for (rel, class_name) in [
+    ("src/a/widget.h", "AWidget"),
+    ("src/b/widget.h", "BWidget"),
+    ("src/sub/widget.h", "SubWidget"),
+  ] {
+    write_file(
+      &project.join(rel),
+      &format!(
+        "#pragma once\n#include <QObject>\nclass {class_name} : public QObject {{ Q_OBJECT public: {class_name}() = default; }};\n"
+      ),
+    );
+  }
+  write_file(
+    &project.join("src/a/use.cpp"),
+    "#include \"widget.h\"\n#include \"moc_widget.cpp\"\n",
+  );
+  write_file(
+    &project.join("src/use_sub.cpp"),
+    "#include \"sub/widget.h\"\n#include \"sub/moc_widget.cpp\"\n",
+  );
+  let output = jekt(&project).arg("build").output().expect("build qualified project");
+  assert_success("qualified build", &output);
+  let ninja = fs::read_to_string(project.join("target/dev/build.ninja")).expect("read ninja");
+  let same_dir_moc = project.join("target/dev/qt/moc_inline/src_a_use/moc_widget.cpp");
+  let qualified_moc = project.join("target/dev/qt/moc_inline/src_use_sub/sub/moc_widget.cpp");
+  assert!(ninja.contains(&format!(
+    "build {}: qt_moc_qtqual {}",
+    same_dir_moc.display(),
+    project.join("src/a/widget.h").display()
+  )));
+  assert!(ninja.contains(&format!(
+    "build {}: qt_moc_qtqual {}",
+    qualified_moc.display(),
+    project.join("src/sub/widget.h").display()
+  )));
+  assert!(!ninja.contains(&project.join("target/dev/qt/moc/moc_src_a_widget.cc").display().to_string()));
+  assert!(!ninja.contains(&project.join("target/dev/qt/moc/moc_src_sub_widget.cc").display().to_string()));
+  assert!(ninja.contains(&project.join("target/dev/qt/moc/moc_src_b_widget.cc").display().to_string()));
+  assert_implicit_moc_edge(&ninja, "src/a/use.cpp", &same_dir_moc);
+  assert!(find_compile_edge(&ninja, "src/use_sub.cpp").contains(&format!(" | {}", qualified_moc.display())));
+}
+
+#[test]
+fn comment_and_raw_string_moc_includes_do_not_suppress_or_trigger() {
+  let test_name = "comment_and_raw_string_moc_includes_do_not_suppress_or_trigger";
+  if !require_qt5(test_name) {
+    return;
+  }
+  let tmp = TempDir::new("raw-comment");
+  let project = tmp.path().join("project");
+  write_file(
+    &project.join("Jekt.toml"),
+    "[package]\nname = \"qtraw\"\nversion = \"0.1.0\"\nstd = \"c++17\"\nc-std = \"c17\"\n\n[lib]\nkind = \"static\"\n\n[qt]\nenabled = true\nversion = \"5\"\nmodules = [\"Core\"]\n",
+  );
+  write_file(
+    &project.join("src/widget.h"),
+    "#include <QObject>\nclass Widget : public QObject { Q_OBJECT public: Widget() = default; };\n",
+  );
+  write_file(
+    &project.join("src/widget.cpp"),
+    "#include \"widget.h\"\nint widget_value() {\n  // #include \"moc_widget.cpp\"\n  /* #include \"moc_widget.cpp\" */\n  const char* raw = R\"(#include \"moc_widget.cpp\")\";\n  return raw ? 1 : 0;\n}\n",
+  );
+  write_file(
+    &project.join("src/plain.h"),
+    "#define MY_Q_OBJECT 1\nstatic const char* plain_raw = R\"(Q_OBJECT)\";\n",
+  );
+  write_file(
+    &project.join("src/plain.cpp"),
+    "#include \"plain.h\"\nint plain_value() { return 1; }\n",
+  );
+  let output = jekt(&project).arg("build").output().expect("build raw/comment project");
+  assert_success("raw/comment build", &output);
+  let ninja = fs::read_to_string(project.join("target/dev/build.ninja")).expect("read ninja");
+  let standalone = project.join("target/dev/qt/moc/moc_src_widget.cc");
+  assert!(
+    ninja.contains(&standalone.display().to_string()),
+    "standalone header MOC must remain:\n{ninja}"
+  );
+  assert!(!ninja.contains("moc_inline/src_widget/moc_widget.cpp"));
+  assert!(!ninja.contains("qt_moc_qtraw") || !ninja.contains("src/plain.h"));
+}
+
+#[test]
+fn header_moc_inline_errors_are_reported_clearly() {
+  let test_name = "header_moc_inline_errors_are_reported_clearly";
+  if !require_qt5(test_name) {
+    return;
+  }
+  let tmp = TempDir::new("header-errors");
+
+  let dup = tmp.path().join("dup");
+  write_project(&dup, "qtdup");
+  write_file(
+    &dup.join("src/widget.h"),
+    "#include <QObject>\nclass Widget : public QObject { Q_OBJECT public: Widget() = default; };\n",
+  );
+  write_file(&dup.join("src/a.cpp"), "#include \"moc_widget.cpp\"\n");
+  write_file(&dup.join("src/b.cpp"), "#include \"moc_widget.cpp\"\n");
+  let output = jekt(&dup).arg("generate").output().expect("duplicate generate");
+  assert_failure("duplicate header MOC", &output);
+  let stderr = String::from_utf8_lossy(&output.stderr);
+  assert!(stderr.contains("Duplicate header MOC include"), "{stderr}");
+  assert!(stderr.contains("src/a.cpp") && stderr.contains("src/b.cpp"), "{stderr}");
+
+  let amb = tmp.path().join("amb");
+  write_project(&amb, "qtamb");
+  write_file(
+    &amb.join("src/a/widget.h"),
+    "#include <QObject>\nclass AWidget : public QObject { Q_OBJECT public: AWidget() = default; };\n",
+  );
+  write_file(
+    &amb.join("src/b/widget.h"),
+    "#include <QObject>\nclass BWidget : public QObject { Q_OBJECT public: BWidget() = default; };\n",
+  );
+  write_file(&amb.join("src/other.cpp"), "#include \"moc_widget.cpp\"\n");
+  let output = jekt(&amb).arg("generate").output().expect("ambiguous generate");
+  assert_failure("ambiguous header MOC", &output);
+  let stderr = String::from_utf8_lossy(&output.stderr);
+  assert!(stderr.contains("Ambiguous header MOC include"), "{stderr}");
+  assert!(
+    stderr.contains("src/a/widget.h") && stderr.contains("src/b/widget.h"),
+    "{stderr}"
+  );
+
+  for (tag, source_rel) in [
+    ("bin", "src/bin/tool.cpp"),
+    ("example", "examples/demo.cpp"),
+    ("test", "tests/demo.cpp"),
+  ] {
+    let project = tmp.path().join(tag);
+    write_project(&project, &format!("qt{tag}"));
+    write_file(
+      &project.join("src/widget.h"),
+      "#include <QObject>\nclass Widget : public QObject { Q_OBJECT public: Widget() = default; };\n",
+    );
+    write_file(&project.join(source_rel), "#include \"moc_widget.cpp\"\n");
+    let output = jekt(&project).arg("generate").output().expect("disallowed generate");
+    assert_failure("disallowed header MOC owner", &output);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("shared src/ implementation files"), "{stderr}");
+  }
+}
+
+#[test]
+fn warm_cache_toggles_header_moc_inline_and_standalone_outputs() {
+  let test_name = "warm_cache_toggles_header_moc_inline_and_standalone_outputs";
+  if !require_qt5(test_name) {
+    return;
+  }
+  let tmp = TempDir::new("header-warm");
+  let project = tmp.path().join("project");
+  write_file(
+    &project.join("Jekt.toml"),
+    "[package]\nname = \"qtwarmhdr\"\nversion = \"0.1.0\"\nstd = \"c++17\"\nc-std = \"c17\"\n\n[lib]\nkind = \"static\"\n\n[qt]\nenabled = true\nversion = \"5\"\nmodules = [\"Core\"]\n",
+  );
+  write_file(
+    &project.join("src/widget.h"),
+    "#pragma once\n#include <QObject>\nclass Widget : public QObject {\n  Q_OBJECT\npublic:\n  explicit Widget(QObject* parent = nullptr);\n  int value() const;\n};\n",
+  );
+  let cpp = project.join("src/widget.cpp");
+  let base_cpp =
+    "#include \"widget.h\"\nWidget::Widget(QObject* parent) : QObject(parent) {}\nint Widget::value() const { return 7; }\n";
+  write_file(&cpp, base_cpp);
+  write_file(
+    &project.join("src/main.cpp"),
+    "#include \"widget.h\"\nint main() { Widget w; return w.value() == 7 ? 0 : 1; }\n",
+  );
+
+  let output = jekt(&project).arg("build").output().expect("initial header MOC build");
+  assert_success("initial header MOC build", &output);
+  let ninja_path = project.join("target/dev/build.ninja");
+  let standalone = project.join("target/dev/qt/moc/moc_src_widget.cc");
+  let inline_moc = project.join("target/dev/qt/moc_inline/src_widget/moc_widget.cpp");
+  let initial_ninja = fs::read_to_string(&ninja_path).expect("read initial ninja");
+  assert!(initial_ninja.contains(&standalone.display().to_string()));
+  assert!(!initial_ninja.contains(&inline_moc.display().to_string()));
+
+  write_file(&cpp, &format!("{base_cpp}#include \"moc_widget.cpp\"\n"));
+  let output = jekt(&project).arg("build").output().expect("inline header MOC build");
+  assert_success("inline header MOC build", &output);
+  let inline_ninja = fs::read_to_string(&ninja_path).expect("read inline ninja");
+  assert!(!inline_ninja.contains(&standalone.display().to_string()));
+  assert!(inline_ninja.contains(&inline_moc.display().to_string()));
+  assert_implicit_moc_edge(&inline_ninja, "src/widget.cpp", &inline_moc);
+  let run = jekt(&project).arg("run").output().expect("run warm header project");
+  assert_success("warm header inline run", &run);
+
+  write_file(&cpp, base_cpp);
+  let output = jekt(&project).arg("build").output().expect("restored header MOC build");
+  assert_success("restored header MOC build", &output);
+  let restored_ninja = fs::read_to_string(&ninja_path).expect("read restored ninja");
+  assert!(restored_ninja.contains(&standalone.display().to_string()));
+  assert!(!restored_ninja.contains(&inline_moc.display().to_string()));
 }
