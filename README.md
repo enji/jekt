@@ -83,7 +83,21 @@ jekt pkg-search zlib --names-only
 jekt pkg-info zlib
 jekt pkg-info zlib --static
 jekt pkg-info zlib --with-path /usr/local/lib/pkgconfig --pkgconf pkgconf
+
+# Manifest dependency editing (.pc / pkgconf contract only)
+jekt pkg-add fmt
+jekt pkg-add 'fmt@>= 11.0'
+jekt pkg-add libfoo --dev
+jekt pkg-add libprivate --private
+jekt pkg-add optdep --optional
+jekt pkg-add --path ../mylib
+jekt pkg-add foo --no-verify
+jekt pkg-add foo --dry-run
+jekt pkg-remove fmt
+jekt pkg-rm fmt libfoo
 ```
+
+`pkg-*` commands target `.pc` / `pkgconf` dependencies only. `pkg-add --path <DIR>` accepts `.pc`-exporting Jekt projects and writes them to `[workspace-dependencies]`; manual `pkgconf = false` entries stay hand-edited in `Jekt.toml`.
 
 ### Commands
 
@@ -111,6 +125,10 @@ jekt pkg-info zlib --with-path /usr/local/lib/pkgconfig --pkgconf pkgconf
   Case-insensitive substring search over package names and descriptions (empty/whitespace query errors; no matches exits 0 with a stderr notice).
 - `jekt pkg-info <NAME> [--pkgconf <BIN>] [--with-path <DIR>]... [--static]`
   Show version, description, path, cflags, libs, requires, and private requires for a package.
+- `jekt pkg-add [<NAME>[@<REQ>]] [--path <DIR>] [--dev | --private] [--optional] [--pkgconf <BIN>] [--with-path <DIR>]... [--no-verify] [--dry-run]`
+  Add/update a dependency in `Jekt.toml` while preserving comments and formatting; `--path` adds a `.pc`-exporting local Jekt project under `[workspace-dependencies]`.
+- `jekt pkg-remove <NAME>... [--dev | --private | --workspace] [--dry-run]` (alias: `pkg-rm`)
+  Remove dependencies from the selected table (or all dep tables), pruning empty table headers; unknown names fail atomically.
 
 For libraries installed under the default `$HOME/.jekt` prefix, downstream tools typically need:
 
@@ -129,7 +147,7 @@ export LD_LIBRARY_PATH="$HOME/.jekt/lib"  # shared libraries
 cargo test
 ```
 
-The repository contains 25 unit tests in `src/main.rs` and 41 integration tests (`8` in `tests/clean.rs`, `8` in `tests/install.rs`, `6` in `tests/items_7_9.rs`, `5` in `tests/pkg_query.rs`, `7` in `tests/section5_items.rs`, `7` in `tests/uninstall.rs`).
+The repository contains 31 unit tests and 47 integration tests (`8` in `tests/clean.rs`, `8` in `tests/install.rs`, `6` in `tests/items_7_9.rs`, `6` in `tests/pkg_edit.rs`, `5` in `tests/pkg_query.rs`, `7` in `tests/section5_items.rs`, `7` in `tests/uninstall.rs`).
 
 - Integration tests create isolated temporary directories and clean them with `Drop` guards.
 - Checks that depend on external tools (`gcc`/`g++`, `ninja`, `readelf`, `pkgconf`, Qt tools) print an explicit `SKIP` reason instead of passing silently.

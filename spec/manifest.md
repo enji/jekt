@@ -24,7 +24,7 @@ Library target is enabled by an explicit `[lib]` table or by a `src/lib.*` sourc
   - Static output: `target/<profile>/lib<name>.a` (archived with `ar`).
   - Shared output: `target/<profile>/lib<name>.so`; adds `-fPIC` to compile flags and `-shared` when linking.
   - `"header-only"` emits no library binary.
-- `export-pc` (bool, default `true`): when a library target exists, write `target/<profile>/pkgconfig/<name>.pc` and prepend its directory to `PKG_CONFIG_PATH` for dependency resolution.
+- `export-pc` (bool, default `true` when `[lib]` exists and the field is omitted): when a library target exists, write `target/<profile>/pkgconfig/<name>.pc` and prepend its directory to `PKG_CONFIG_PATH` for dependency resolution. Live quirk: an auto-detected `src/lib.*` target without a `[lib]` table uses `LibConfig::default()`, so `export_pc` is `false` until `[lib] export-pc = true` is added.
 
 ## `[[bin]]`
 
@@ -106,7 +106,9 @@ Table roles:
 
 ### Dependency version translation
 
-Version strings are split on commas; each trimmed non-empty part is translated to `pkgconf` clauses:
+- `""` (empty string) or an omitted `version` field in a detail table is the unconstrained requirement and produces no `pkgconf` clause.
+- `"*"` is **not** special-cased; `translate_version_req` emits `= *`.
+- Version strings are split on commas; each trimmed non-empty part is translated to `pkgconf` clauses:
 
 - `^<ver>`: `<ver>` is numeric-parsed on `.` and `-`; emits `>= <ver>` and an upper bound:
   - major > 0: `< <major+1>.0.0`
