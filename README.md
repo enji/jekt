@@ -1,0 +1,95 @@
+# Jekt
+
+Jekt is a Cargo-like build-system frontend for C and C++ projects. It reads `Jekt.toml`, discovers sources by convention, resolves dependencies with `pkgconf`, and emits Ninja build graphs with `compile_commands.json`.
+
+- **Project name:** `Jekt`
+- **Binary:** `jekt`
+- **Manifest:** `Jekt.toml`
+- **Package:** `jekt` v0.1.0, Rust Edition 2024
+- **Target platform:** Linux-first (POSIX paths, UTF-8, FHS, GCC/Clang flags, `.a`/`.so`)
+
+## Architecture
+
+Jekt is a meta-build frontend built on two core tools:
+
+- **`pkgconf`** — dependency resolution, version checks, and local `.pc` export.
+- **Ninja** — build execution, dependency tracking (`-MMD -MF` / `deps = gcc`), parallel builds, and `compile_commands.json` generation from `build.ninja`.
+
+Jekt never implements its own build executor or package manager.
+
+## Runtime Prerequisites
+
+- `ninja`
+- `pkgconf` (or pass `--pkgconf pkg-config`)
+- `gcc`/`g++` or `clang`/`clang++`
+- `ar` (`gcc-ar` / `llvm-ar` are preferred automatically when LTO is enabled)
+- For Qt projects: Qt5 or Qt6 `moc`, `uic`, and `rcc` plus the matching `pkgconf` `.pc` files
+
+## Build and Install
+
+```bash
+cargo build --release
+./target/release/jekt --help
+
+# Optional: install into Cargo's bin directory
+cargo install --path .
+```
+
+## CLI Quickstart
+
+```bash
+# Create a C++ binary project, then build, run, and test it
+jekt new myapp
+cd myapp
+jekt build
+jekt run
+jekt test
+jekt generate
+
+# Other common forms
+jekt new mylib --lib
+jekt new mylib --header-only
+jekt new myapp --template qt
+jekt init --name mylib --lib
+jekt build --release
+jekt build --features foo,bar --no-default-features
+jekt build --example basic
+jekt run --bin tool -- --flag value
+```
+
+### Commands
+
+- `jekt new <name> [--template|-t <tpl>] [--lib] [--header-only] [--qt] [--c] [--std <std>] [--c-std <std>]`
+  Create a new project directory and scaffold files.
+- `jekt init [--name <name>] [--force] [scaffold options]`
+  Initialize a project in the current directory.
+- `jekt build [--release] [--profile <name>] [--features a,b] [--no-default-features] [--force] [--pkgconf <bin>] [--cc <bin>] [--cxx <bin>] [--example <name> | --examples]`
+  Generate the build graph when needed and build default targets or examples.
+- `jekt run [common build options] [--bin <name> | --example <name>] [-- <args>...]`
+  Build and execute a binary or example target.
+- `jekt test [common build options]`
+  Build and run all test targets under `tests/` and explicit `[[test]]` entries.
+- `jekt generate [common build options]`
+  Generate `build.ninja` and `compile_commands.json` without building.
+
+### Templates
+
+`bin`, `lib`, `header-only`, `qt`, `c-bin`, `c-lib`, `mixed`.
+
+## Tests
+
+```bash
+cargo test
+```
+
+The repository contains 16 unit tests in `src/main.rs` and 12 integration tests across `tests/section5_items.rs` and `tests/items_7_9.rs`.
+
+- Integration tests create isolated temporary directories and clean them with `Drop` guards.
+- Checks that depend on external tools (`gcc`/`g++`, `ninja`, `readelf`, `pkgconf`, Qt tools) print an explicit `SKIP` reason instead of passing silently.
+- The live Qt5 build/run test probes `pkgconf Qt5Core Qt5Widgets`, Qt5 `moc`/`uic`/`rcc`, `g++`, and `ninja`; it runs when those prerequisites are available and skips cleanly otherwise.
+
+## Documentation
+
+- [Manifest reference](spec/manifest.md) — complete `Jekt.toml` schema, defaults, dependencies, features, and profiles.
+- [Build pipeline](spec/build-pipeline.md) — source discovery, excludes, compilation/linking, flag quoting, LTO/`ar`, `pkgconf`, Qt MOC/UIC/RCC, fingerprinting, regeneration, and `compile_commands.json`.
+- [AGENTS.md](AGENTS.md) — repository layout, coding conventions, and agent verification commands.

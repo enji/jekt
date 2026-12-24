@@ -1,0 +1,205 @@
+# Jekt Build Pipeline
+
+This document describes the behavior implemented by `src/main.rs` for source discovery, exclusions, compilation/linking, flags, LTO, `pkgconf`, Qt, fingerprinting, regeneration, `compile_commands.json`, and target resolution. See [Manifest reference](manifest.md) for `Jekt.toml` fields and defaults.
+
+## Directory conventions and extensions
+
+Source extensions are matched case-sensitively:
+
+- `C_EXTS`: `c`
+- `CPP_EXTS`: `cpp`, `cc`, `cxx`, `c++`, `C`
+- `SOURCE_EXTS`: `c`, `cpp`, `cc`, `cxx`, `c++`, `C`
+- `HDR_EXTS`: `hpp`, `hh`, `hxx`, `h++`, `H`, `h`
+
+Discovery conventions:
+
+- `src/` is scanned recursively for sources and headers.
+  - Direct children of `src/bin/` are convention binaries (`bin_convention_sources`), named by file stem.
+  - Other `src/` sources are shared project sources (`src_sources`); `src/lib.*` enables a library target and `src/main.*` enables the default binary when no explicit `[[bin]]` exists.
+  - Headers in `src/` are scanned for header MOC macros.
+- `include/` is scanned recursively for headers for header MOC detection.
+- `ui/` and `resources/` are scanned recursively for `.ui` and `.qrc`; `src/` is also scanned for `.ui`/`.qrc` files.
+- `examples/` is scanned for direct source files `examples/<name>.<ext>` and directories `examples/<name>/main.<ext>`.
+- `tests/` is scanned recursively; each source becomes a test target named by its file stem.
+- Directories/components named `target`, `.git`, or `build` are ignored during scanning, in addition to `[build].exclude` matches.
+- Generated layout under `target/<profile>/`:
+  - Objects: `obj/<package>/...`
+  - Library: `lib<name>.a` or `lib<name>.so`
+  - Binaries: `<bin-name>`
+  - Examples: `examples/<name>`
+  - Tests: `tests/<name>`
+  - `.pc` export: `pkgconfig/<lib-name>.pc`
+  - Qt generated files: `qt/moc/`, `qt/moc_inline/<flat_id>/`, `qt/ui/`, `qt/rcc/`
+
+## Exclude matching
+
+`[build].exclude` patterns match project-relative POSIX paths:
+
+- Paths outside the project root are never excluded.
+- Both paths and patterns are normalized: `\` becomes `/`, duplicate `/` is collapsed, and `.`/leading `./` segments are removed.
+- Empty patterns and patterns that normalize to empty or `.` are ignored.
+- Wildcards:
+  - `*` matches zero or more non-`/` characters.
+  - `?` matches exactly one non-`/` character.
+  - `**/` matches zero or more path segments (`src/**/wip.cc` matches `src/wip.cc` and `src/a/b/wip.cc`).
+  - Standalone or trailing `**` matches any characters including `/` (`src/**` matches descendants).
+- A trailing `/` makes the pattern a directory-prefix match: it matches the directory itself and any descendant, including wildcarded directory prefixes such as `src/gen*/` matching `src/generated/a.cc`.
+- Non-trailing patterns are anchored to the full relative path: `build` does not match `src/builder.cc`, and `src/gen` does not match `src/generated/a.cc`.
+- The same matcher is used by `scan_project_files`, `discover_example_targets`, `compute_state_fingerprint`, and cache-hit fallbacks in `run()`. `WalkDir::filter_entry` pruning still occurs when a directory itself matches.
+
+## Compilation and linking
+
+Ninja rules emitted in the root build file:
+
+- `c_compile`: `$cc -MMD -MF $out.d $cflags $includes $defines -c $in -o $out` with `depfile = $out.d`, `deps = gcc`.
+- `cxx_compile`: `$cxx -MMD -MF $out.d $cxxflags $includes $defines -c $in -o $out` with `depfile = $out.d`, `deps = gcc`.
+- `archive_static`: `rm -f $out && $ar rcs $out $in`.
+- `link_c`: `$cc $in -o $out $ldflags $libs`.
+- `link_cxx`: `$cxx $in -o $out $ldflags $libs`.
+
+Compiler selection and flags:
+
+- `.c` sources use `c_compile` with `-std=<package.c-std>`; C++ sources and generated Qt `.cc` files use `cxx_compile` with `-std=<package.std>`.
+- Common compile flags: `-Wall`, `-Wextra`, `-O<opt-level>`, then optional `-Wpedantic`, `-Werror`, debug `-g`, shared `-fPIC`, and `-fsanitize=<value>` entries.
+- Global `cflags`/`cxxflags` combine the language standard, common flags, LTO flags, `[build]` flags, and profile flags.
+- Global `ldflags` combines optional `-fuse-ld=<linker>`, sanitizer flags, LTO link flag, `-Wl,--strip-all`, raw `-Wl,-rpath,$ORIGIN`, `[build].ldflags`, and profile `ldflags`.
+- Global `defines` combines active feature defines (`-DFEATURE_<NORM>=1`), `[build].defines`, and profile `defines`, deduplicated preserving order.
+- Global `includes` combines project `include/` if present, project `src/` if present, `[build].include-dirs`, Qt `qt/ui` when Qt is active and `.ui` files exist, and `pkgconf` public/private cflags, deduplicated preserving order.
+- `[[bin]]` can override/merge `cflags`, `cxxflags`, and `ldflags`; examples and tests use `dev_includes`/`dev_libs` (global includes/libs plus `[dev-dependencies]` flags); shared libraries link with `-shared` plus public/private libs; binaries link with static-resolved dependency libs.
+
+Linker selection (`link_c` vs `link_cxx`):
+
+- C++ linking is used when the target is C++, Qt tooling is active, or any C++ workspace dependency is involved.
+- Pure C targets with no Qt and no C++ workspace dependencies use `link_c` to avoid linking `libstdc++`.
+
+## Flag tokenization and quoting
+
+### `split_shell_flags`
+
+`pkgconf --cflags` and `--libs` output is tokenized by a minimal POSIX-style character state machine:
+
+- Unquoted whitespace separates tokens; extra whitespace is ignored.
+- Empty quoted tokens (`""` and `''`) produce empty tokens; adjacent segments concatenate (`-I"/a b"` -> `-I/a b`, `foo'bar baz'` -> `foobar baz`).
+- Unquoted `\` escapes the next character literally; a trailing `\` is an error.
+- Single quotes take characters literally until `'`; an unclosed `'` is an error.
+- Double quotes preserve content until `"`; `\` escapes `"`, `\`, `$`, and `` ` ``; for other escaped characters both `\` and the character are retained. An unclosed `"` or trailing `\` is an error.
+- No shell expansion (`$VAR`, globbing, command substitution) is performed.
+- Tokenizer errors propagate out of `PkgConfResolver::query` and fail the command with a clear message.
+
+### Ninja/shell emission
+
+`format_ninja_shell_flags` emits each token for Ninja plus `/bin/sh`:
+
+- Plain tokens remain unquoted (for example `-O3`, `-Wall`, `-std=c++23`, `-I/usr/include`).
+- Tokens are POSIX single-quoted if empty or if they contain whitespace, `'`, `"`, `\`, `$`, or shell metacharacters `` ` ; & | < > ( ) * ? # ~ ! ``.
+- Quoting applies `'` -> `'\''` and then escapes `$` as `$$` for Ninja; spaces inside single quotes are not converted to Ninja `$ `.
+- Applied to all global and per-target `cflags`, `cxxflags`, `ldflags`, `includes`, `defines`, and `libs`.
+- Build-edge file paths use `escape_ninja` (`$` -> `$$`, space -> `$ `).
+- `rpath = true` stores raw `-Wl,-rpath,$ORIGIN`; emission produces `'-Wl,-rpath,$$ORIGIN'`, which preserves literal `$ORIGIN` through Ninja and `/bin/sh`.
+
+## LTO and toolchain selection
+
+- `compiler_is_clang(bin)` executes `<bin> --version` and checks lowercased stdout+stderr for `clang`; it is only called when LTO is enabled.
+- `find_in_path(name)` searches `$PATH` in Rust, checks `is_file()` plus the Unix execute bit (`mode & 0o111`) via `PermissionsExt`, and returns the resolved executable path. No external `which` is used.
+- `LtoSetting`:
+  - `false`, `"off"`, `"false"`: no LTO flag.
+  - `true`: `-flto`.
+  - `"thin"`: Clang -> `-flto=thin`; GCC/unknown -> `-flto` plus one stderr line `warning: lto = "thin" is not supported by GCC; falling back to -flto`.
+  - `"auto"`: Clang -> `-flto`; GCC/unknown -> `-flto=auto`.
+  - Other strings: `-flto`.
+- C and C++ compile flags are selected independently. The linker flag uses the common flag when they match, or plain `-flto` when they differ.
+- Active profile is resolved before archive-tool selection. Archive tool priority:
+  1. Explicit `[toolchain].ar`.
+  2. When LTO is enabled: `llvm-ar` first when either compiler is Clang, otherwise `gcc-ar` first; the other is tried second; first executable found on `$PATH` wins.
+  3. `ar` fallback (also used whenever LTO is disabled).
+
+## pkgconf resolution and `.pc` export
+
+- `PkgConfResolver` uses `--pkgconf` (default `pkgconf`) and prepends generated project/workspace `pkgconfig/` directories to `PKG_CONFIG_PATH`, keeping any existing environment value.
+- For `pkgconf = true` dependencies:
+  - Query targets are `modules` if non-empty, otherwise the dependency key.
+  - Version requirements are translated to clauses and checked with `pkgconf --exists --print-errors "<target> <clause>"`.
+  - Flags are read with `pkgconf --cflags <targets>` and `pkgconf --libs [--static] <targets>`, then tokenized with `split_shell_flags`.
+  - Explicit dependency `cflags`/`libs` are appended after `pkgconf` output.
+- For `pkgconf = false`, no query is run; explicit `cflags` and `libs` are returned.
+- Public and private dependency flags contribute to project compilation; binary links use statically resolved public/private dependency flags; dev dependencies contribute only to example/test flags.
+- Library projects with `export-pc = true` write `target/<profile>/pkgconfig/<lib-base-name>.pc`:
+  - `Requires:` lists active public `pkgconf` dependencies; `Requires.private:` lists active private `pkgconf` dependencies, including translated version clauses.
+  - `Cflags:` includes `-I<project>/include` when present plus manual cflags from public `pkgconf = false` dependencies.
+  - `Libs:` includes `-L<target-dir> -l<lib-base-name>` for static/shared library outputs plus manual libs from public `pkgconf = false` dependencies.
+  - Non-`pkgconf` dependencies are omitted from `Requires`.
+- Workspace dependencies:
+  - `[workspace-dependencies]` entries with `path` are recursively generated into subninjas and added as public dependencies under the entry key; their library outputs become order-only dependencies.
+  - Recursive generation tracks the canonical active `workspace_stack` for cycle detection (error chain includes the cycle; stack pops on both success and error).
+  - A canonical `workspace_cache` returns already-generated projects for diamond graphs; `included_subninjas` prevents duplicate `subninja` lines.
+
+## Qt integration
+
+- Enabled via `[qt]` or auto-detected from dependency names starting with `Qt5`/`Qt6`.
+- Tool discovery (`resolve_qt_toolchain`):
+  - Reads `libexecdir`, `host_bins`, and `bindir` from `pkgconf --variable=<var> Qt<ver>Core`.
+  - Checks candidate directories with `is_executable_file`.
+  - Falls back to pure-Rust `$PATH` lookup for `<tool>-qt<ver>`, then `<tool>`.
+  - Resolves absolute executable paths for `moc`, `uic`, and `rcc`; no external `which`.
+- Rules:
+  - `qt_moc_<prefix>`: `<moc> $defines $includes $in -o $out`.
+  - `qt_uic_<prefix>`: `<uic> $in -o $out`.
+  - `qt_rcc_<prefix>`: `<rcc> $in -o $out`.
+- Header MOC:
+  - Headers under `src/` and `include/` are scanned by line-based `contains_qt_macro` (lines not starting with `//` containing `Q_OBJECT`, `Q_GADGET`, or `Q_NAMESPACE`).
+  - Each header generates `target/<profile>/qt/moc/moc_<flat_id>.cc`, compiled to `target/<profile>/obj/<package>/qt_moc/moc_<flat_id>.o` and linked via extra Qt objects.
+- UIC/RCC:
+  - `.ui` files generate `target/<profile>/qt/ui/ui_<stem>.h`; that directory is added to `-I` when Qt and UI files exist.
+  - `.qrc` files generate `target/<profile>/qt/rcc/qrc_<flat_id>.cc` and compile to `target/<profile>/obj/<package>/qt_rcc/qrc_<flat_id>.o`.
+  - Generated UI headers are attached to affected compile edges as order-only deps `|| ui_*.h`; generated header MOC/RCC compile edges also use that order dependency.
+- Inline `.moc` includes:
+  - Scans non-header C++ sources under `src/` (including `src/bin/*` and `src/main.*`; `.c` files excluded) with ignore/exclude filters applied.
+  - A comment/string-aware scanner skips `//`, `/* ... */`, and string/char literals for macro search and enforces identifier word boundaries for `Q_OBJECT`, `Q_GADGET`, and `Q_NAMESPACE`.
+  - Detects quoted `#include "<stem>.moc"` (optional whitespace after `#` and around `include`) where `<stem>` matches the source file stem.
+  - Registers an inline entry only when both a Qt macro and a matching include are present; entries are stored sorted and deduplicated by source path in `ProjectFiles.moc_inline`.
+  - Header-generated `#include "moc_<stem>.cpp"`, `examples/`, and `tests/` are out of scope.
+  - When Qt tools are active, emits a `qt_moc` edge from the source itself to `target/<profile>/qt/moc_inline/<flat_id>/<stem>.moc` (per-source flat directory avoids collisions for same stems).
+  - No standalone compile edge or `.o` is emitted for the generated `.moc`.
+  - The owning source's `cxx_compile` edge (shared `src/`, `src/bin/*`, explicit `[[bin]]`) receives order-only `|| <moc_out>` combined with UI order deps and per-source `-I<per-source-moc-dir>` in an overridden `includes = ...` line; the global `includes` variable stays clean.
+  - `ProjectFiles.moc_inline` is included in the state fingerprint.
+
+## State, regeneration, compile_commands, and targets
+
+### `.build_state` fingerprinting
+
+`target/<profile>/.build_state` stores a 16-hex-digit `DefaultHasher` fingerprint over:
+
+- CLI-resolved profile, features, `no_default_features`, `--cc`, `--cxx`, and `--pkgconf`.
+- Recursively per project: canonical project path, raw `Jekt.toml` text, and discovered file lists (`src_sources`, `bin_convention_sources`, `moc_headers`, `moc_inline`, `ui_files`, `qrc_files`, `example_sources`, `test_sources`).
+- Workspace dependency trees recursively (with a canonical `visited` set to avoid cycles).
+
+`build.ninja` is regenerated when `--force` is passed, `build.ninja` is missing, or the current fingerprint differs from `.build_state`. Adding/removing Qt macro or `#include "<stem>.moc"` detection output changes `moc_inline` and therefore triggers regeneration even when the source path list is unchanged.
+
+### `regenerate_ninja` rule
+
+The root build graph emits a generator rule whose command forwards the resolved configuration:
+
+```text
+$self_exe generate --profile '<profile>' --force --pkgconf '<bin>'
+  [--features '<a,b,...>'] [--no-default-features]
+  [--cc '<cc>'] [--cxx '<cxx>']
+```
+
+Arguments are POSIX single-quoted and `$` is escaped as `$$` for Ninja (`quote_ninja_shell_arg`). The rule has `generator = 1`, takes `Jekt.toml` as input, and outputs `build.ninja`.
+
+### `compile_commands.json`
+
+- `sync_compile_commands` runs `ninja -f <target>/build.ninja -t compdb c_compile cxx_compile`.
+- The JSON output is written to `target/<profile>/compile_commands.json`.
+- The project-root `compile_commands.json` is replaced by a relative symlink to `target/<profile>/compile_commands.json` (unix symlink; Windows file symlink fallback).
+- Refresh occurs when regeneration happened, the profile compdb is missing, or the root symlink is missing.
+- Inline `.moc` files are included by source compile edges, so `compile_commands.json` carries per-source `-I` overrides on `.cc` entries and contains no `.moc` compile entry; header-generated MOC `.cc` files continue to appear as normal `cxx_compile` entries.
+
+### Unified target resolution and cache-hit behavior
+
+- `resolve_bin_targets`: starts with explicit `[[bin]]`; if none, auto-adds `src/main.*` as `[package].name`; always appends direct `src/bin/*` convention binaries.
+- `resolve_example_targets`: combines auto-discovered examples with explicit `[[example]]` entries (explicit overrides by name).
+- `resolve_test_targets`: combines `tests/**/*` stem targets with explicit `[[test]]` entries (explicit overrides by name).
+- Generation and `need_regen == false` fallbacks in `run()` share these resolvers, preserving `default-run`, `src/bin/*`, explicit examples, and explicit tests.
+- Default `jekt build` targets are the library and binaries; examples and tests are excluded. Empty default target sets emit `build all: phony` and `default all`.
+- `jekt run` selects `--example`, `--bin`, `default-run`, or the first available binary; `jekt test` builds and runs all resolved tests; `jekt build --example`/`--examples` builds selected examples.
