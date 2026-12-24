@@ -5,10 +5,10 @@ use std::path::{Component, Path, PathBuf};
 
 use walkdir::WalkDir;
 
-use crate::cli::{InstallArgs, ResolvedBuildConfig};
+use crate::cli::{InstallArgs, ResolvedBuildConfig, UninstallArgs};
 use crate::manifest::{BinConfig, DepSpec, Manifest, load_manifest, parse_dep_map};
 use crate::pkgconf::write_install_pc_file;
-use crate::scanner::{is_path_excluded, resolve_bin_targets, scan_project_files};
+use crate::scanner::{ProjectFiles, is_path_excluded, resolve_bin_targets, scan_project_files};
 
 pub(crate) fn resolve_install_prefix(
   cli_prefix: Option<&Path>,
@@ -176,6 +176,81 @@ fn copy_file_with_mode(source: &Path, dest: &Path, mode: u32) -> Result<(), Stri
   set_file_mode(dest, mode)
 }
 
+struct InstallPlan {
+  bin_plan: Vec<(PathBuf, PathBuf)>,
+  lib_plan: Option<(PathBuf, PathBuf)>,
+  header_plan: Vec<(PathBuf, PathBuf)>,
+  pc_path: Option<PathBuf>,
+  lib_kind: String,
+  lib_base_name: String,
+  include_exists: bool,
+}
+
+fn plan_install_targets(
+  root_dir: &Path,
+  target_dir: &Path,
+  stage_prefix: &Path,
+  manifest: &Manifest,
+  files: &ProjectFiles,
+  excludes: &[String],
+  bin_filter: Option<&str>,
+) -> Result<Option<InstallPlan>, String> {
+  let bin_filter_active = bin_filter.is_some();
+  let bin_cfgs = resolve_bin_targets(root_dir, manifest, files);
+  let selected_bins = if let Some(wanted) = bin_filter {
+    match bin_cfgs.iter().find(|bin| bin.name.as_str() == wanted) {
+      Some(bin) => vec![bin.clone()],
+      None => return Err(format!("Binary target '{wanted}' not found")),
+    }
+  } else {
+    bin_cfgs
+  };
+  let has_lib =
+    manifest.lib.is_some() || files.src_sources.iter().any(|path| path.file_stem().and_then(|s| s.to_str()) == Some("lib"));
+  if !bin_filter_active && selected_bins.is_empty() && !has_lib {
+    return Ok(None);
+  }
+  let lib_cfg = manifest.lib.clone().unwrap_or_default();
+  let lib_base_name = lib_cfg.name.as_deref().unwrap_or(&manifest.package.name).to_string();
+  let lib_kind = if has_lib { lib_cfg.kind.clone() } else { "none".to_string() };
+  let include_exists = root_dir.join("include").exists();
+  let bin_plan = plan_binary_installs(target_dir, &selected_bins, stage_prefix);
+  let lib_plan = if !bin_filter_active && has_lib {
+    plan_library_install(target_dir, &lib_kind, &lib_base_name, stage_prefix)
+  } else {
+    None
+  };
+  let header_plan = if !bin_filter_active && has_lib {
+    plan_header_installs(root_dir, stage_prefix, excludes)
+  } else {
+    Vec::new()
+  };
+  let pc_path = if !bin_filter_active && has_lib && lib_cfg.export_pc {
+    Some(stage_prefix.join("lib").join("pkgconfig").join(format!("{lib_base_name}.pc")))
+  } else {
+    None
+  };
+  Ok(Some(InstallPlan {
+    bin_plan,
+    lib_plan,
+    header_plan,
+    pc_path,
+    lib_kind,
+    lib_base_name,
+    include_exists,
+  }))
+}
+
+fn prune_empty_include_parents(header_path: &Path, include_root: &Path) {
+  let mut current = header_path.parent();
+  while let Some(dir) = current {
+    if dir == include_root || !dir.starts_with(include_root) || fs::remove_dir(dir).is_err() {
+      break;
+    }
+    current = dir.parent();
+  }
+}
+
 pub(crate) fn install_project(root_dir: &Path, cfg: &ResolvedBuildConfig, args: &InstallArgs) -> Result<(), String> {
   let manifest = load_manifest(root_dir)?;
   let excludes = manifest.build.as_ref().map(|build| build.exclude.clone()).unwrap_or_default();
@@ -187,74 +262,44 @@ pub(crate) fn install_project(root_dir: &Path, cfg: &ResolvedBuildConfig, args: 
   let destdir = resolve_destdir(args.destdir.as_deref(), env_destdir.as_deref());
   let stage_prefix = join_destdir(destdir.as_deref(), &prefix);
   let target_dir = root_dir.join("target").join(&cfg.profile);
-
-  let bin_filter = args.bin.is_some();
-  let bin_cfgs = resolve_bin_targets(root_dir, &manifest, &files);
-  let selected_bins = if let Some(ref wanted) = args.bin {
-    match bin_cfgs.iter().find(|bin| bin.name == *wanted) {
-      Some(bin) => vec![bin.clone()],
-      None => return Err(format!("Binary target '{wanted}' not found")),
-    }
-  } else {
-    bin_cfgs
-  };
-
-  let has_lib =
-    manifest.lib.is_some() || files.src_sources.iter().any(|path| path.file_stem().and_then(|s| s.to_str()) == Some("lib"));
-  if !bin_filter && selected_bins.is_empty() && !has_lib {
-    return Err("Nothing to install: no binary targets or library target found".to_string());
-  }
-
-  let lib_cfg = manifest.lib.clone().unwrap_or_default();
-  let lib_base_name = lib_cfg.name.as_deref().unwrap_or(&manifest.package.name).to_string();
-  let lib_kind = if has_lib { lib_cfg.kind.as_str() } else { "none" };
-  let include_dir = root_dir.join("include");
-  let include_exists = include_dir.exists();
-
-  let bin_plan = plan_binary_installs(&target_dir, &selected_bins, &stage_prefix);
-  let lib_plan = if !bin_filter && has_lib {
-    plan_library_install(&target_dir, lib_kind, &lib_base_name, &stage_prefix)
-  } else {
-    None
-  };
-  let header_plan = if !bin_filter && has_lib {
-    plan_header_installs(root_dir, &stage_prefix, &excludes)
-  } else {
-    Vec::new()
-  };
-  let pc_path = if !bin_filter && has_lib && lib_cfg.export_pc {
-    Some(stage_prefix.join("lib").join("pkgconfig").join(format!("{lib_base_name}.pc")))
-  } else {
-    None
-  };
+  let plan = plan_install_targets(
+    root_dir,
+    &target_dir,
+    &stage_prefix,
+    &manifest,
+    &files,
+    &excludes,
+    args.bin.as_deref(),
+  )?
+  .ok_or_else(|| "Nothing to install: no binary targets or library target found".to_string())?;
 
   if args.dry_run {
-    for (source, dest) in &bin_plan {
+    for (source, dest) in &plan.bin_plan {
       println!("[dry-run] install binary {} -> {}", source.display(), dest.display());
     }
-    if let Some((source, dest)) = &lib_plan {
+    if let Some((source, dest)) = &plan.lib_plan {
       println!("[dry-run] install library {} -> {}", source.display(), dest.display());
     }
-    for (source, dest) in &header_plan {
+    for (source, dest) in &plan.header_plan {
       println!("[dry-run] install header {} -> {}", source.display(), dest.display());
     }
-    if let Some(pc_path) = &pc_path {
+    if let Some(pc_path) = &plan.pc_path {
       println!("[dry-run] write pkg-config file {}", pc_path.display());
     }
     return Ok(());
   }
 
-  for (source, dest) in &bin_plan {
+  for (source, dest) in &plan.bin_plan {
     copy_file_with_mode(source, dest, 0o755)?;
   }
-  if let Some((source, dest)) = &lib_plan {
-    let mode = if lib_kind == "shared" { 0o755 } else { 0o644 };
+  if let Some((source, dest)) = &plan.lib_plan {
+    let mode = if plan.lib_kind == "shared" { 0o755 } else { 0o644 };
     copy_file_with_mode(source, dest, mode)?;
   }
-  for (source, dest) in &header_plan {
+  for (source, dest) in &plan.header_plan {
     copy_file_with_mode(source, dest, 0o644)?;
   }
-  if pc_path.is_some() {
+  if plan.pc_path.is_some() {
     let (active_pub_deps, active_priv_deps) = active_dependencies(&manifest, cfg);
     let pc_pub: Vec<DepSpec> = active_pub_deps.iter().filter(|dep| dep.use_pkgconf).cloned().collect();
     let pc_priv: Vec<DepSpec> = active_priv_deps.iter().filter(|dep| dep.use_pkgconf).cloned().collect();
@@ -271,11 +316,11 @@ pub(crate) fn install_project(root_dir: &Path, cfg: &ResolvedBuildConfig, args: 
     write_install_pc_file(
       &stage_prefix,
       &prefix,
-      &lib_base_name,
+      &plan.lib_base_name,
       manifest.package.description.as_deref(),
       &manifest.package.version,
-      lib_kind,
-      include_exists,
+      &plan.lib_kind,
+      plan.include_exists,
       &pc_pub,
       &pc_priv,
       &manual_cflags,
@@ -283,7 +328,8 @@ pub(crate) fn install_project(root_dir: &Path, cfg: &ResolvedBuildConfig, args: 
     )?;
   }
 
-  if !bin_plan.is_empty() && destdir.is_none() && !is_dir_in_path(&prefix.join("bin"), std::env::var_os("PATH").as_deref()) {
+  if !plan.bin_plan.is_empty() && destdir.is_none() && !is_dir_in_path(&prefix.join("bin"), std::env::var_os("PATH").as_deref())
+  {
     let bin_dir = prefix.join("bin");
     eprintln!(
       "warning: {} is not in PATH; add it to run installed binaries directly (e.g. export PATH=\"{}$PATH\")",
@@ -292,5 +338,61 @@ pub(crate) fn install_project(root_dir: &Path, cfg: &ResolvedBuildConfig, args: 
     );
   }
 
+  Ok(())
+}
+
+pub(crate) fn uninstall_project(root_dir: &Path, args: &UninstallArgs) -> Result<(), String> {
+  let manifest = load_manifest(root_dir)?;
+  let excludes = manifest.build.as_ref().map(|build| build.exclude.clone()).unwrap_or_default();
+  let files = scan_project_files(root_dir, &excludes);
+  let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+  let home = std::env::var_os("HOME");
+  let prefix = resolve_install_prefix(args.prefix.as_deref(), home.as_deref(), &cwd)?;
+  let env_destdir = std::env::var_os("DESTDIR");
+  let destdir = resolve_destdir(args.destdir.as_deref(), env_destdir.as_deref());
+  let stage_prefix = join_destdir(destdir.as_deref(), &prefix);
+  let target_dir = root_dir.join("target");
+  let plan = plan_install_targets(
+    root_dir,
+    &target_dir,
+    &stage_prefix,
+    &manifest,
+    &files,
+    &excludes,
+    args.bin.as_deref(),
+  )?
+  .ok_or_else(|| "Nothing to uninstall: no binary targets or library target found".to_string())?;
+
+  let mut destinations: Vec<PathBuf> = plan.bin_plan.iter().map(|(_, dest)| dest.clone()).collect();
+  if let Some((_, dest)) = &plan.lib_plan {
+    destinations.push(dest.clone());
+  }
+  for (_, dest) in &plan.header_plan {
+    destinations.push(dest.clone());
+  }
+  if let Some(pc_path) = &plan.pc_path {
+    destinations.push(pc_path.clone());
+  }
+  let existing: Vec<PathBuf> = destinations.iter().filter(|path| fs::symlink_metadata(path).is_ok()).cloned().collect();
+  if existing.is_empty() {
+    println!("Nothing to uninstall");
+    return Ok(());
+  }
+  if args.dry_run {
+    for path in &existing {
+      println!("[dry-run] remove {}", path.display());
+    }
+    return Ok(());
+  }
+  let include_root = stage_prefix.join("include");
+  for path in &existing {
+    fs::remove_file(path).map_err(|e| format!("Failed to remove {}: {e}", path.display()))?;
+    println!("Removed {}", path.display());
+  }
+  for (_, dest) in &plan.header_plan {
+    if existing.contains(dest) {
+      prune_empty_include_parents(dest, &include_root);
+    }
+  }
   Ok(())
 }

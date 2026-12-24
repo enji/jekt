@@ -48,6 +48,10 @@ fn run() -> Result<(), String> {
     let root_dir = env::current_dir().map_err(|e| e.to_string())?;
     return crate::clean::clean_project(&root_dir, args);
   }
+  if let Commands::Uninstall(args) = &cli.command {
+    let root_dir = env::current_dir().map_err(|e| e.to_string())?;
+    return crate::install::uninstall_project(&root_dir, args);
+  }
 
   let (common_opts, mode, install_args) = match &cli.command {
     Commands::New(new_args) => return scaffold_new_project(new_args),
@@ -58,6 +62,7 @@ fn run() -> Result<(), String> {
     Commands::Generate(g) => (&g.common, "generate", None),
     Commands::Install(i) => (&i.common, "install", Some(i)),
     Commands::Clean(_) => unreachable!(),
+    Commands::Uninstall(_) => unreachable!(),
   };
 
   let cfg = if mode == "install" {

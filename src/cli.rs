@@ -31,6 +31,8 @@ pub(crate) enum Commands {
   Install(InstallArgs),
   /// Remove build artifacts from target/
   Clean(CleanArgs),
+  /// Remove previously installed files from an install prefix
+  Uninstall(UninstallArgs),
 }
 
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,6 +161,22 @@ pub(crate) struct CleanArgs {
   /// Clean only the specified profile target directory
   #[arg(long, conflicts_with = "release")]
   pub(crate) profile: Option<String>,
+  /// Print planned removals without deleting files
+  #[arg(long)]
+  pub(crate) dry_run: bool,
+}
+
+#[derive(Args, Debug, Clone)]
+pub(crate) struct UninstallArgs {
+  /// Installation prefix (defaults to $HOME/.jekt)
+  #[arg(long)]
+  pub(crate) prefix: Option<PathBuf>,
+  /// Staging directory prepended to the install prefix
+  #[arg(long)]
+  pub(crate) destdir: Option<PathBuf>,
+  /// Uninstall only the specified binary target
+  #[arg(long)]
+  pub(crate) bin: Option<String>,
   /// Print planned removals without deleting files
   #[arg(long)]
   pub(crate) dry_run: bool,
