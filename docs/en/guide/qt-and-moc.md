@@ -1,0 +1,143 @@
+# Qt and MOC
+
+Jekt builds Qt code-generation rules using Qt's `moc`, `uic`, and `rcc` together with Qt `.pc` files from `pkgconf`. The implementation is split between `src/qt.rs` (detection and planning) and `src/ninja_qt.rs` (rule and edge emission).
+
+## Enabling Qt
+
+- Writing an explicit `[qt]` table enables Qt.
+- If `[qt]` is absent and a key in `[dependencies]` / `[private-dependencies]` starts with `Qt5` or `Qt6`, Qt is auto-detected.
+  - If at least one `Qt5*` dependency exists, `version = "5"`; otherwise `"6"`.
+  - Auto-detected `modules` is empty, so the existing dependency keys are used as-is.
+- Setting `[qt].enabled = false` disables Qt tool discovery and generation.
+- Defaults for an explicit `[qt]` table are `enabled = true`, `version = "6"`, and `modules = ["Widgets"]`. Each module adds a dependency named `Qt<version><module>`.
+
+## Tool Discovery
+
+`moc`, `uic`, and `rcc` are resolved in this order:
+
+1. Query `libexecdir`, `host_bins`, and `bindir` from `pkgconf --variable=<var> Qt<version>Core`.
+2. Check those candidate directories for executable files.
+3. Search `$PATH` for `<tool>-qt<version>`, then `<tool>` (without calling external `which`).
+
+If a tool is missing, Jekt reports an error (for example `Could not find Qt5 'moc' ...`).
+
+## Header MOC
+
+- Jekt scans headers under `src/` and `include/` and registers headers containing Qt macros in `moc_headers`.
+- Macro detection uses a lexer that ignores comments, string literals, character literals, and C++ raw string literals.
+  - Recognized exact identifiers are `Q_OBJECT`, `Q_GADGET`, `Q_NAMESPACE`, and `Q_NAMESPACE_EXPORT`.
+  - `MY_Q_OBJECT`, `Q_OBJECT_FAKE`, comments, strings, and raw strings are not detected.
+  - C++ raw strings support `R"`, `u8R"`, `uR"`, `UR"`, and `LR"`. The character immediately before the prefix must not be an identifier character, and delimiters are 0 to 16 characters before `(` excluding whitespace, `\`, and `)`.
+  - `#if 0` and `#ifdef` are not evaluated. Macros inside disabled preprocessor regions are still detected.
+- `moc_headers` is sorted and deduplicated.
+- Standard header MOC output is `target/<profile>/qt/moc/moc_<flat_id>.cc`, and its object is `target/<profile>/obj/<package>/qt_moc/moc_<flat_id>.o`. `flat_id` is the project-relative path without its extension, with `/`, `\`, and `-` replaced by `_`.
+
+## `.ui` and `.qrc`
+
+- `.ui` files generate `target/<profile>/qt/ui/ui_<stem>.h`, and `-I<qt/ui>` is added when Qt and `.ui` files are present.
+- `.qrc` files generate `target/<profile>/qt/rcc/qrc_<flat_id>.cc` and `target/<profile>/obj/<package>/qt_rcc/qrc_<flat_id>.o`.
+- Generated UI headers are attached to affected compilation edges as order-only dependency `|| ui_*.h`. Header MOC and RCC compilation edges receive the same order-only dependency.
+- Inputs are `.ui` / `.qrc` files under `src/`, `ui/`, and `resources/`.
+
+## Inline `<stem>.moc`
+
+Jekt generates inline MOC when a source file itself contains a macro such as `Q_OBJECT` and includes a `.moc` file with the same stem.
+
+```cpp
+// src/widget.cpp
+#include "widget.hh"
+
+class Local : public QObject {
+  Q_OBJECT
+public:
+  Local() = default;
+};
+
+#include "widget.moc"
+```
+
+- Scanned sources are C++ files under `src/` (including files directly under `src/bin/*` and `src/main.*`), `examples/<name>.<ext>` / `examples/<name>/main.<ext>`, and recursive sources under `tests/`. `.c` files are excluded.
+- Explicit `[[bin]]` sources located outside `src/`, and files nested under `examples/<name>/` other than `main.*`, are not scanned for inline `.moc`.
+- The only recognized include is the quoted form `#include "<source-stem>.moc"` (whitespace after `#` and around `include` is accepted). `<...>`, `.moc` paths with directories, and `moc_<stem>.cpp` are not handled by `detect_inline_moc`.
+- Output is written to `target/<profile>/qt/moc_inline/<source_flat_id>/<stem>.moc`. Jekt does not emit a separate compilation edge or `.o` for the generated `.moc`.
+- The owning source's compilation edge receives implicit dependency `| <moc_out>`; when UI dependencies exist, the order is `| <moc_out> || <ui_headers>`. Outputs are sorted and deduplicated.
+- Exactly one `-I<source_moc_dir>` is added to the source compilation edge. `src_sources` and binaries build on `includes`; `examples/` and `tests/` build on `dev_includes`. The global `includes` / `dev_includes` variables themselves are unchanged.
+- In `compile_commands.json`, the source compilation entry reflects `-I<source_moc_dir>`, while the `.moc` file does not appear as a standalone translation unit.
+
+## Header MOC Inlining with `#include "moc_<stem>.cpp"`
+
+A shared `src/` implementation file can include the generated MOC for a project header directly. This is useful for Pimpl patterns.
+
+```cpp
+// src/widget.h
+#pragma once
+#include <QObject>
+#include <memory>
+
+class WidgetPrivate;
+
+class Widget : public QObject {
+  Q_OBJECT
+public:
+  explicit Widget(QObject *parent = nullptr);
+  ~Widget();
+  int value() const;
+
+private:
+  std::unique_ptr<WidgetPrivate> d;
+};
+```
+
+```cpp
+// src/widget.cpp
+#include "widget.h"
+
+class WidgetPrivate {
+public:
+  int value = 42;
+};
+
+Widget::Widget(QObject *parent)
+  : QObject(parent), d(std::make_unique<WidgetPrivate>()) {}
+Widget::~Widget() = default;
+int Widget::value() const { return d->value; }
+
+#include "moc_widget.cpp"
+```
+
+### Detection and Path Normalization
+
+- Only quoted `#include "..."` directives are considered. `<...>` is ignored.
+- `\` is normalized to `/`, and `.` / `..` are collapsed safely. Paths escaping the project root or containing empty segments are rejected.
+- Only final file names matching `moc_<non-empty-stem>.cpp` are accepted. `moc_.cpp`, `my_moc_foo.cpp`, and `moc_foo.cc` are ignored.
+- Results are sorted and deduplicated.
+
+### Resolution Rules
+
+`plan_header_moc_inlines` resolves against `moc_headers` as follows.
+
+- **With a directory** (such as `sub/moc_widget.cpp`): look for headers whose normalized path without extension matches `<includer_dir>/<dir>/<stem>`, `src/<dir>/<stem>`, `include/<dir>/<stem>`, or project-root `<dir>/<stem>`.
+- **Without a directory** (`moc_widget.cpp`): prefer headers in the same directory as the including source; if none exist, search all `moc_headers` for the same header stem.
+
+### Errors and Warnings
+
+- If two or more candidates match, Jekt reports an ambiguity error listing the candidates (for example `Ambiguous header MOC include ...`).
+- If two different shared `src/` sources inline the same header, Jekt reports a duplicate error naming the header and both sources.
+- Inlining from binary entries (sources in `bin_entry_set`, such as `[[bin]]` and direct `src/bin/*` convention binaries), `examples/`, or `tests/` is an error. Nested shared sources under `src/bin/`, such as `src/bin/sub/*.cpp`, are allowed.
+- If no `moc_headers` match exists but a matching non-Qt header exists under `src/` or `include/`, Jekt prints a warning and leaves the include to the compiler.
+- If no matching header exists at all, Jekt passes the include through silently to the compiler.
+
+### Generation and Suppression
+
+- For inlined headers, the normal `target/<profile>/qt/moc/moc_<flat_id>.cc` generation and addition to `extra_qt_objs` are suppressed.
+- Inline output is generated at `target/<profile>/qt/moc_inline/<source_flat_id>/<included>` and defined as `build ...: qt_moc_<prefix> <header>`.
+- The owning source's compilation edge receives sorted/deduplicated implicit dependencies `| <out1> <out2>` for all assigned outputs, followed by `|| <ui_headers>` when UI dependencies exist. Exactly one `-I<source_moc_dir>` is added.
+- Inlined `moc_*.cpp` files are not emitted as standalone translation units in `compile_commands.json`.
+- Generated header MOC files include the header itself. Headers must use `#pragma once` or an include guard.
+
+## Current Qt Limitations
+
+- `qt_moc` does not receive `-std`.
+- `qt_moc` has no depfile, so transitive header changes referenced by MOC are not tracked automatically.
+- No per-header extra `-I` is added.
+- `[dev-dependencies]` include flags are not passed to `qt_moc`.

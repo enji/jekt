@@ -191,7 +191,7 @@ The repository contains 51 unit tests and 73 integration tests (`8` in `tests/cl
 
 ## Documentation
 
-- [ユーザードキュメント](docs/SUMMARY.md) — 日本語の mdBook 対応マニュアル（`docs/SUMMARY.md` から参照）。
+- [User documentation (English)](docs/en/SUMMARY.md) / [ユーザードキュメント (日本語)](docs/ja/SUMMARY.md) — mdBook-ready manuals; each language tree is standalone.
 - [Manifest reference](spec/manifest.md) — complete `Jekt.toml` schema, defaults, dependencies, features, and profiles.
 - [Build pipeline](spec/build-pipeline.md) — source discovery, excludes, compilation/linking, flag quoting, LTO/`ar`, `pkgconf`, Qt MOC/UIC/RCC, fingerprinting, regeneration, and `compile_commands.json`.
 - [AGENTS.md](AGENTS.md) — repository layout, coding conventions, and agent verification commands.

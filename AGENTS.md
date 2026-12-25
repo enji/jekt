@@ -41,7 +41,7 @@ AGENTS.md                   # agent guidelines
 README.md                   # project overview and quickstart
 spec/manifest.md            # Jekt.toml schema reference
 spec/build-pipeline.md      # build/scanner/Qt/regeneration behavior
-docs/                       # 15 Japanese mdBook-ready user docs (SUMMARY.md + 14 pages; standalone for a separate github.io mdBook repo)
+docs/                       # 30 mdBook-ready files (docs/en/ and docs/ja/, each SUMMARY.md + 14 pages; standalone per language tree)
 ```
 
 - **Tests:** 51 unit tests (`2` in `src/clean.rs`, `3` in `src/install.rs`, `7` in `src/lockfile.rs`, `2` in `src/manifest.rs`, `9` in `src/ninja.rs`, `0` in `src/ninja_qt.rs`, `6` in `src/pkg_edit.rs`, `7` in `src/pkgconf.rs`, `7` in `src/qt.rs`, `8` in `src/scanner.rs`; `src/main.rs`, `src/cli.rs`, and `src/scaffold.rs` have none) + 73 integration tests (`8` in `tests/clean.rs`, `4` in `tests/export_pc.rs`, `8` in `tests/install.rs`, `6` in `tests/items_7_9.rs`, `10` in `tests/lockfile.rs`, `6` in `tests/pkg_edit.rs`, `5` in `tests/pkg_query.rs`, `12` in `tests/qt_inline_moc.rs`, `7` in `tests/section5_items.rs`, `7` in `tests/uninstall.rs`).
