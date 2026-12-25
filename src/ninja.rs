@@ -67,6 +67,11 @@ fn append_ninja_chunk(ninja: &mut Vec<String>, chunk: &str) {
   ninja.extend(trimmed.split('\n').map(str::to_string));
 }
 
+fn ensure_single_pic_flag(flags: &mut Vec<String>) {
+  flags.retain(|flag| flag != "-fPIC");
+  flags.push("-fPIC".to_string());
+}
+
 pub(crate) fn compiler_is_clang(bin: &str) -> bool {
   let Ok(output) = Command::new(bin).arg("--version").output() else {
     return false;
@@ -377,7 +382,9 @@ pub(crate) fn generate_project_inner(
   if prof.debug.unwrap_or(false) {
     common_compile_flags.push("-g".to_string());
   }
-  if lib_kind == "shared" {
+  let qt_pic = qt_tools.is_some() && !cfg!(windows);
+  let pic_required = lib_kind == "shared" || qt_pic;
+  if pic_required {
     common_compile_flags.push("-fPIC".to_string());
   }
 
@@ -436,6 +443,10 @@ pub(crate) fn generate_project_inner(
   }
   cxxflags.extend(build_cfg.cxxflags.clone());
   cxxflags.extend(prof.cxxflags.clone());
+  if pic_required {
+    ensure_single_pic_flag(&mut cflags);
+    ensure_single_pic_flag(&mut cxxflags);
+  }
 
   // Preprocessor defines
   let mut defines: Vec<String> = active_features
@@ -715,11 +726,17 @@ pub(crate) fn generate_project_inner(
     if !b.cflags.is_empty() {
       let mut merged = cflags.clone();
       merged.extend(b.cflags.clone());
+      if pic_required {
+        ensure_single_pic_flag(&mut merged);
+      }
       ninja.push(format!("  cflags = {}", format_ninja_shell_flags(&merged)));
     }
     if !b.cxxflags.is_empty() {
       let mut merged = cxxflags.clone();
       merged.extend(b.cxxflags.clone());
+      if pic_required {
+        ensure_single_pic_flag(&mut merged);
+      }
       ninja.push(format!("  cxxflags = {}", format_ninja_shell_flags(&merged)));
     }
 
@@ -1345,5 +1362,100 @@ modules = ["Core"]
     let include_line = lines.get(edge_index + 1).expect("includes override");
     let include_flag = format!("-I{}", moc_dir.display());
     assert_eq!(include_line.matches(&include_flag).count(), 1, "{include_line}");
+  }
+
+  #[test]
+  fn qt_targets_compile_with_single_fpic_flag_for_sources_and_generated_moc() {
+    let tmp = TempDir::new("qt-fpic");
+    let project = tmp.path().join("project");
+    let tools = tmp.path().join("tools");
+    fs::create_dir_all(&tools).expect("create tools dir");
+    for tool in ["moc", "uic", "rcc"] {
+      write_file_with_mode(&tools.join(tool), "#!/bin/sh\nexit 0\n", 0o755);
+    }
+    let fake = tmp.path().join("fake-pkgconf");
+    write_file_with_mode(
+      &fake,
+      &format!(
+        "#!/bin/sh\ncase \"$1\" in\n  --variable=*) echo '{}'; exit 0 ;;\n  *) exit 0 ;;\nesac\n",
+        tools.display()
+      ),
+      0o755,
+    );
+    write_file(
+      &project.join("Jekt.toml"),
+      r#"[package]
+name = "qtfpic"
+version = "0.1.0"
+std = "c++17"
+c-std = "c17"
+
+[qt]
+enabled = true
+version = "5"
+modules = ["Core"]
+"#,
+    );
+    write_file(&project.join("src/widget.h"), "class Widget { Q_OBJECT };\n");
+    write_file(
+      &project.join("src/widget.cpp"),
+      "#include \"widget.h\"\nint widget() { return 1; }\n",
+    );
+    write_file(&project.join("src/main.cpp"), "int main() { return 0; }\n");
+    write_file(&project.join("resources/app.qrc"), "<RCC></RCC>\n");
+    let mut cfg = test_cfg("dev");
+    cfg.pkgconf_bin = fake.to_string_lossy().into_owned();
+    let generated = generate_with_cfg(&project, &cfg).expect("generate Qt PIC project");
+    let ninja = fs::read_to_string(&generated.ninja_path).expect("read build.ninja");
+    let cflags_line = ninja.lines().find(|line| line.starts_with("cflags = ")).expect("cflags line");
+    let cxxflags_line = ninja.lines().find(|line| line.starts_with("cxxflags = ")).expect("cxxflags line");
+    assert_eq!(cflags_line.matches("-fPIC").count(), 1, "{cflags_line}");
+    assert_eq!(cxxflags_line.matches("-fPIC").count(), 1, "{cxxflags_line}");
+    let project_canon = fs::canonicalize(&project).expect("canonical project");
+    let moc_obj = project_canon.join("target/dev/obj/qtfpic/qt_moc/moc_src_widget.o");
+    let qrc_obj = project_canon.join("target/dev/obj/qtfpic/qt_rcc/qrc_resources_app.o");
+    assert!(
+      ninja
+        .lines()
+        .any(|line| line.contains(&moc_obj.display().to_string()) && line.contains(": cxx_compile")),
+      "missing generated moc compile edge:\n{ninja}"
+    );
+    assert!(
+      ninja
+        .lines()
+        .any(|line| line.contains(&qrc_obj.display().to_string()) && line.contains(": cxx_compile")),
+      "missing generated qrc compile edge:\n{ninja}"
+    );
+
+    let shared = tmp.path().join("shared");
+    write_file(
+      &shared.join("Jekt.toml"),
+      r#"[package]
+name = "qtfpic_shared"
+version = "0.1.0"
+std = "c++17"
+c-std = "c17"
+
+[lib]
+kind = "shared"
+
+[qt]
+enabled = true
+version = "5"
+modules = ["Core"]
+
+[build]
+cxxflags = ["-fPIE", "-fPIC"]
+"#,
+    );
+    write_file(&shared.join("src/lib.h"), "class Lib { Q_OBJECT };\n");
+    write_file(&shared.join("src/lib.cpp"), "#include \"lib.h\"\nint lib() { return 1; }\n");
+    let shared_generated = generate_with_cfg(&shared, &cfg).expect("generate shared Qt PIC project");
+    let shared_ninja = fs::read_to_string(&shared_generated.ninja_path).expect("read shared build.ninja");
+    let shared_cxxflags = shared_ninja.lines().find(|line| line.starts_with("cxxflags = ")).expect("shared cxxflags line");
+    assert_eq!(shared_cxxflags.matches("-fPIC").count(), 1, "{shared_cxxflags}");
+    if let (Some(pie), Some(pic)) = (shared_cxxflags.find("-fPIE"), shared_cxxflags.rfind("-fPIC")) {
+      assert!(pic > pie, "-fPIC should follow -fPIE: {shared_cxxflags}");
+    }
   }
 }
