@@ -308,29 +308,35 @@ fn workspace_diamond_has_no_duplicate_subninja_and_loads() {
 
   let tmp = TempDir::new("diamond");
   let root = tmp.path().join("root");
-  let a = tmp.path().join("a");
-  let b = tmp.path().join("b");
-  let c = tmp.path().join("c");
+  let alpha = tmp.path().join("alpha");
+  let beta = tmp.path().join("beta");
+  let core = tmp.path().join("core");
 
   write_file(
     &root.join("Jekt.toml"),
-    "[package]\nname = \"root\"\nversion = \"0.1.0\"\n\n[workspace-dependencies]\na = { path = \"../a\" }\nb = { path = \"../b\" }\n",
+    "[package]\nname = \"root\"\nversion = \"0.1.0\"\n\n[workspace-dependencies]\nalpha = { path = \"../alpha\" }\nbeta = { path = \"../beta\" }\n",
   );
   write_file(
-    &a.join("Jekt.toml"),
-    "[package]\nname = \"a\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"static\"\n\n[workspace-dependencies]\nc = { path = \"../c\" }\n",
+    &alpha.join("Jekt.toml"),
+    "[package]\nname = \"alpha\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"static\"\n\n[workspace-dependencies]\ncore = { path = \"../core\" }\n",
   );
   write_file(
-    &b.join("Jekt.toml"),
-    "[package]\nname = \"b\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"static\"\n\n[workspace-dependencies]\nc = { path = \"../c\" }\n",
+    &beta.join("Jekt.toml"),
+    "[package]\nname = \"beta\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"static\"\n\n[workspace-dependencies]\ncore = { path = \"../core\" }\n",
   );
   write_file(
-    &c.join("Jekt.toml"),
-    "[package]\nname = \"c\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"static\"\n",
+    &core.join("Jekt.toml"),
+    "[package]\nname = \"core\"\nversion = \"0.1.0\"\n\n[lib]\nkind = \"static\"\n",
   );
-  write_file(&c.join("src/lib.cc"), "int c_fn() { return 1; }\n");
-  write_file(&a.join("src/lib.cc"), "int c_fn(); int a_fn() { return c_fn(); }\n");
-  write_file(&b.join("src/lib.cc"), "int c_fn(); int b_fn() { return c_fn(); }\n");
+  write_file(&core.join("src/lib.cc"), "int core_fn() { return 1; }\n");
+  write_file(
+    &alpha.join("src/lib.cc"),
+    "int core_fn(); int alpha_fn() { return core_fn(); }\n",
+  );
+  write_file(
+    &beta.join("src/lib.cc"),
+    "int core_fn(); int beta_fn() { return core_fn(); }\n",
+  );
 
   let output = jekt(&root)
     .args(["generate", "--pkgconf", &pkgconf, "--force"])
@@ -340,9 +346,9 @@ fn workspace_diamond_has_no_duplicate_subninja_and_loads() {
 
   let build_files = [
     root.join("target/dev/build.ninja"),
-    a.join("target/dev/build.ninja"),
-    b.join("target/dev/build.ninja"),
-    c.join("target/dev/build.ninja"),
+    alpha.join("target/dev/build.ninja"),
+    beta.join("target/dev/build.ninja"),
+    core.join("target/dev/build.ninja"),
   ];
   let mut subninja_lines = Vec::new();
   for path in &build_files {

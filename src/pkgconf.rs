@@ -50,26 +50,41 @@ fn pkgconf_command(bin: &str, with_paths: &[PathBuf]) -> Result<Command, String>
   Ok(command)
 }
 
-fn pkgconf_failure_detail(output: &std::process::Output) -> String {
+fn pkgconf_failure_output(output: &std::process::Output) -> Option<String> {
   let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
   if !stderr.is_empty() {
-    return stderr;
+    return Some(stderr);
   }
   let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
   if !stdout.is_empty() {
-    return format!("stdout: {stdout}");
+    return Some(format!("stdout: {stdout}"));
   }
-  let status = output.status.code().map_or_else(|| "signal".to_string(), |code| code.to_string());
-  format!("no output (exit status {status})")
+  None
+}
+
+fn pkgconf_failure_status(output: &std::process::Output) -> String {
+  output.status.code().map_or_else(|| "signal".to_string(), |code| code.to_string())
+}
+
+fn pkgconf_failure_detail(output: &std::process::Output) -> String {
+  if let Some(detail) = pkgconf_failure_output(output) {
+    return detail;
+  }
+  format!("no output (exit status {})", pkgconf_failure_status(output))
 }
 
 fn format_pkgconf_failure(action: &str, targets: &[String], output: &std::process::Output) -> String {
-  let status = output.status.code().map_or_else(|| "signal".to_string(), |code| code.to_string());
-  format!(
-    "{action} failed for '{}' (exit status {status}): {}",
-    targets.join(" "),
-    pkgconf_failure_detail(output)
-  )
+  let joined = targets.join(" ");
+  let status = pkgconf_failure_status(output);
+  if let Some(detail) = pkgconf_failure_output(output) {
+    return format!("{action} failed for '{joined}' (exit status {status}): {detail}");
+  }
+  let hint = if targets.iter().any(|target| target.len() == 1) {
+    " (hint: some pkgconf versions such as 2.5.x silently reject 1-character module names; try a name with 2+ characters)"
+  } else {
+    ""
+  };
+  format!("{action} failed for '{joined}': no output (exit status {status}){hint}")
 }
 
 fn run_pkgconf(bin: &str, with_paths: &[PathBuf], args: &[&str], context: &str) -> Result<std::process::Output, String> {
@@ -861,11 +876,39 @@ mod tests {
       stdout: Vec::new(),
       stderr: Vec::new(),
     };
+    assert_eq!(pkgconf_failure_detail(&empty), "no output (exit status 1)");
     let message = format_pkgconf_failure("pkgconf --cflags", &["demo".to_string()], &empty);
-    assert!(
-      message.contains("pkgconf --cflags failed for 'demo' (exit status 1)"),
-      "{message}"
+    assert_eq!(message, "pkgconf --cflags failed for 'demo': no output (exit status 1)");
+    assert_eq!(message.matches("exit status").count(), 1, "{message}");
+    assert!(!message.contains("hint"), "{message}");
+  }
+
+  #[test]
+  fn pkgconf_failure_hints_at_single_character_module_names() {
+    use std::os::unix::process::ExitStatusExt;
+    let empty = std::process::Output {
+      status: std::process::ExitStatus::from_raw(1 << 8),
+      stdout: Vec::new(),
+      stderr: Vec::new(),
+    };
+    let hint =
+      "(hint: some pkgconf versions such as 2.5.x silently reject 1-character module names; try a name with 2+ characters)";
+    let single = format_pkgconf_failure("pkgconf --cflags", &["c".to_string()], &empty);
+    assert_eq!(
+      single,
+      format!("pkgconf --cflags failed for 'c': no output (exit status 1) {hint}")
     );
-    assert!(message.contains("no output (exit status 1)"), "{message}");
+    let multi = format_pkgconf_failure("pkgconf --cflags", &["core".to_string()], &empty);
+    assert_eq!(multi, "pkgconf --cflags failed for 'core': no output (exit status 1)");
+    let with_stderr = std::process::Output {
+      status: std::process::ExitStatus::from_raw(1 << 8),
+      stdout: Vec::new(),
+      stderr: b"Package c not found".to_vec(),
+    };
+    let reported = format_pkgconf_failure("pkgconf --cflags", &["c".to_string()], &with_stderr);
+    assert_eq!(
+      reported,
+      "pkgconf --cflags failed for 'c' (exit status 1): Package c not found"
+    );
   }
 }
