@@ -1,0 +1,38 @@
+
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-26
+
+Initial public release of **Jekt**, a Rust-based Ninja build generator and CLI for C/C++ and Qt Widgets projects on Linux. Dual-licensed under **MIT OR Apache-2.0**.
+
+### Added
+
+- **Manifest & CLI:** Declarative `Jekt.toml` configuration with `generate`, `build`, `test`, `clean`, `install`, `uninstall`, `new --template qt`, and `pkg` inspection/editing subcommands.
+- **Ninja & toolchain integration:** `build.ninja` and `compile_commands.json` (symlink) generation, static/shared/header-only library targets, glob excludes, quoted `pkgconf` flags, `$ORIGIN` rpath escaping, and GCC/Clang LTO with `gcc-ar`/`llvm-ar` selection.
+- **Dependencies & workspaces:** `Jekt.lock` lockfile support (`--locked`, drift detection, unqueryable-dependency handling), workspace path dependencies with cycle detection and diamond `subninja` deduplication, and `.pc` export (`export-pc = false` to opt out).
+- **Install & uninstall staging:** `--prefix`, `--destdir`, `--dry-run`, `--bin` filtering, header-only install/uninstall, `PATH` warnings, unrelated-file preservation, and idempotent `uninstall`.
+- **Qt Widgets support (Qt 5 & Qt 6):**
+  - `qt_moc_<prefix>` rules with lexer-aware `Q_OBJECT`, `Q_GADGET`, `Q_NAMESPACE`, and `Q_NAMESPACE_EXPORT` detection, plus inline `moc` for sources, headers, examples, and tests.
+  - Tool lookup via `Qt{major}Core` variables (`libexecdir`, `host_bins`, `bindir`) before falling back to `PATH`.
+  - `.ui` / `uic`: `qt_uic_<prefix>` generates `ui_<stem>.h` under `qt/ui/`, adds `-I<qt/ui>`, and wires order-only `|| ui_*.h` dependencies.
+  - `.qrc` / `rcc`: `qt_rcc_<prefix>` generates `qt/rcc/qrc_<flat_id>.cc` and compiles it to `obj/<package>/qt_rcc/qrc_<flat_id>.o` (passed verbatim to `rcc`, with no `.qml` scanning or processing).
+- **Diagnostics:** Helpful hint when `pkgconf` exits non-zero with empty output for a 1-character module name (observed on `pkgconf 2.5.x`).
+- **CI & docs:** GitHub Actions Ubuntu workflows for Qt 5 (`ci`) and Qt 6 Widgets (`qt6-widgets`), plus bilingual mdBook documentation under `docs/en` and `docs/ja`.
+
+### Verified Environments
+
+- **Arch Linux (x86_64):** 54 unit + 74 integration tests passing (Qt 5.15.19 and Qt 6.12.1 via `/usr/lib/qt6`), `cargo fmt --check` (zero warnings), `cargo clippy --all-targets --locked -- -D warnings`, and end-to-end dogfooding on an existing C++23 header-only library.
+- **Debian stable (`debian:stable-slim`, rootless Podman, `:ro` + offline):** Qt 5.15.15 (full 127-test suite verified prior to adding Qt 6 packages) and Qt 6.8.2 (`tests/qt6_widgets.rs` offscreen test passing via `/usr/lib/qt6/libexec`).
+- **Ubuntu 26.04.1 (GitHub Actions):** Qt 5 job verified passing (`pkgconf 2.5.1-4`). The `qt6-widgets` CI job is configured and awaiting confirmation of its first live run.
+
+### Known Limitations
+
+- **Qt Quick / QML is not supported** (no `.qml` discovery, `QML_ELEMENT`, `qmltyperegistrar`, or `qmlcachegen`).
+- **Windows is not supported or verified** (neither Windows/MSVC nor MSYS2 UCRT64); known gaps include `PKG_CONFIG_PATH` separator handling, `.exe`/`PATHEXT` lookup, Windows artifact naming, Ninja escaping/shell quoting, Linux-only linker flags, `compile_commands.json` symlink privileges, and `HOME`-only install prefix handling.
