@@ -15,12 +15,13 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  QT_SELECT: qt5
 
 jobs:
   ci:
     name: Ubuntu / Rust stable
     runs-on: ubuntu-latest
+    env:
+      QT_SELECT: qt5
 
     steps:
       - name: Checkout repository
@@ -75,3 +76,76 @@ jobs:
 
       - name: Build
         run: cargo build --locked
+
+  qt6-widgets:
+    name: Ubuntu / Qt 6 Widgets
+    runs-on: ubuntu-latest
+    env:
+      QT_QPA_PLATFORM: offscreen
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            binutils \
+            build-essential \
+            clang \
+            llvm \
+            ninja-build \
+            pkgconf \
+            qt6-base-dev \
+            qt6-base-dev-tools
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+
+      - name: Cache Cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Verify Qt 6 Widgets toolchain
+        run: |
+          pkgconf --modversion Qt6Core Qt6Widgets
+          pkgconf --variable=libexecdir Qt6Core
+          pkgconf --variable=bindir Qt6Core
+          for tool in moc uic rcc; do
+            tool_path=""
+            for var in libexecdir host_bins bindir; do
+              dir="$(pkgconf --variable="$var" Qt6Core 2>/dev/null || true)"
+              if [ -n "$dir" ] && [ -x "$dir/$tool" ]; then
+                tool_path="$dir/$tool"
+                break
+              fi
+            done
+            if [ -z "$tool_path" ]; then
+              for candidate in "$tool-qt6" "$tool"; do
+                if command -v "$candidate" >/dev/null 2>&1; then
+                  tool_path="$(command -v "$candidate")"
+                  break
+                fi
+              done
+            fi
+            if [ -z "$tool_path" ]; then
+              echo "Qt 6 $tool not found" >&2
+              exit 1
+            fi
+            echo "Qt 6 $tool: $tool_path"
+            "$tool_path" --version
+            "$tool_path" --version | grep -q ' 6\.'
+          done
+
+      - name: Run Qt 6 Widgets integration test
+        env:
+          RUST_BACKTRACE: "1"
+        run: |
+          cargo test --locked --test qt6_widgets -- --nocapture 2>&1 | tee qt6-widgets-test.log
+          if grep -q '^SKIP: ' qt6-widgets-test.log; then
+            echo "Qt 6 Widgets test was skipped; expected all prerequisites to be present" >&2
+            exit 1
+          fi
+          grep -q 'test qt6_widgets_builds_and_runs_offscreen ... ok' qt6-widgets-test.log
