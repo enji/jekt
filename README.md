@@ -19,11 +19,17 @@ Jekt never implements its own build executor or package manager.
 
 ## Runtime Prerequisites
 
+- Rust and Cargo (Rust Edition 2024)
 - `ninja`
 - `pkgconf` (or pass `--pkgconf pkg-config`)
 - `gcc`/`g++` or `clang`/`clang++`
 - `ar` (`gcc-ar` / `llvm-ar` are preferred automatically when LTO is enabled)
 - For Qt projects: Qt5 or Qt6 `moc`, `uic`, and `rcc` plus the matching `pkgconf` `.pc` files
+
+## Platform / Support Status
+
+- Live integration tests verify Linux with GCC/Clang toolchains and Qt5.
+- Qt6 and Windows / MSVC are not live-tested yet.
 
 ## Build and Install
 
@@ -195,3 +201,9 @@ The repository contains 51 unit tests and 73 integration tests (`8` in `tests/cl
 - [Manifest reference](spec/manifest.md) — complete `Jekt.toml` schema, defaults, dependencies, features, and profiles.
 - [Build pipeline](spec/build-pipeline.md) — source discovery, excludes, compilation/linking, flag quoting, LTO/`ar`, `pkgconf`, Qt MOC/UIC/RCC, fingerprinting, regeneration, and `compile_commands.json`.
 - [AGENTS.md](AGENTS.md) — repository layout, coding conventions, and agent verification commands.
+
+## License
+
+Jekt is dual-licensed under either the Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE)) or the MIT License ([LICENSE-MIT](LICENSE-MIT)), at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

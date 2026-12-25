@@ -2,6 +2,14 @@
 name = "jekt"
 version = "0.1.0"
 edition = "2024"
+# Set rust-version (MSRV) after verifying on the oldest supported stable toolchain (Edition 2024 requires 1.85+).
+license = "MIT OR Apache-2.0"
+description = "A lightweight, Ninja-based build system for C and C++ with pkgconf and Qt support"
+repository = "https://github.com/enji/jekt"
+readme = "README.md"
+keywords = ["build-system", "cpp", "ninja", "pkgconf", "qt"]
+categories = ["development-tools::build-utils", "command-line-utilities"]
+exclude = ["AGENTS.md", "spec/", "docs/", ".codewhale/", ".github/"]
 
 [dependencies]
 clap = { version = "4.5", features = ["derive"] }

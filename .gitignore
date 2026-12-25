@@ -1,1 +1,23 @@
 /target
+
+# Editor / IDE
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+
+# Local env / secrets
+.env
+.env.*
+
+# Local agent / workspace state
+.codewhale/
+AGENTS.local.md
+CLAUDE.local.md
+
+# Packaging / docs build scratch outputs
+*.crate
+/book/

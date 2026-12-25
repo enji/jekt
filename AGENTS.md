@@ -34,7 +34,7 @@ tests/items_7_9.rs          # 6 integration tests for items 7-9
 tests/lockfile.rs           # 10 integration tests for Stage 1 Jekt.lock
 tests/pkg_edit.rs           # 6 integration tests for pkg-add/pkg-remove
 tests/pkg_query.rs          # 5 integration tests for pkg-list/pkg-search/pkg-info
-tests/qt_inline_moc.rs      # 11 live Qt5 inline/header MOC integration tests
+tests/qt_inline_moc.rs      # 12 live Qt5 inline/header MOC integration tests
 tests/section5_items.rs     # 7 integration tests (items 1-6, Clang ThinLTO)
 tests/uninstall.rs          # 7 integration tests for jekt uninstall
 AGENTS.md                   # agent guidelines
@@ -94,7 +94,7 @@ docs/                       # 30 mdBook-ready files (docs/en/ and docs/ja/, each
 
 ## 5. Known Limitations / Out of Scope
 
-- Section 5 items 1–10 from the previous baseline are resolved: LTO/`ar` handling, `$ORIGIN` escaping, `regenerate_ninja` forwarding, cache-hit target fallbacks, workspace cycle/diamond handling, flag tokenization/quoting and glob excludes, inline Qt `.moc` support, pure-Rust Qt tool lookup, and automated unit/integration tests.
+- Core reliability work is complete: LTO/`ar` handling, `$ORIGIN` escaping, `regenerate_ninja` forwarding, cache-hit target fallbacks, workspace cycle/diamond handling, flag tokenization/quoting and glob excludes, inline Qt `.moc` support, pure-Rust Qt tool lookup, and automated unit/integration tests.
 - Qt inline `.moc` expansion is complete: support covers `src/` (including `src/bin/*` and `src/main.*`), `examples/` (`examples/<name>.<ext>` / `examples/<name>/main.<ext>`), and `tests/` (recursive), with shared `src/` `#include "<optional_dir>/moc_<stem>.cpp"` header-MOC inlining and suppression. Explicit `[[bin]]` sources outside `src/` and nested non-`main` example files remain unscanned for inline `.moc`. Qt Ninja rule/edge emission extraction into `src/ninja_qt.rs` is complete.
 - `jekt install`/`jekt uninstall` use plan-based uninstall without an install manifest, so removed headers or renamed binaries from earlier installs are not tracked; no recursive workspace install and no `rpath` rewriting/`ldconfig`.
 - Stage 1 `Jekt.lock` is implemented (`--locked` / `--update-lock`, deterministic renderer/parser, workspace and pkgconf entries, incremental `pkg-add`/`pkg-remove` sync, mode-specific unqueryable dependency handling).
@@ -113,7 +113,9 @@ cargo clippy --all-targets -- -D warnings
 cargo build
 ```
 
-For code-generation, scaffold, or flag changes, smoke-test in a temporary directory (`/tmp/jekt-smoke-*`) and clean it up afterward:
+### Maintainer / Agent Workflow: Smoke Tests
+
+For code-generation, scaffold, or flag changes, maintainers and agents can smoke-test in a temporary directory (`/tmp/jekt-smoke-*`) and clean it up afterward:
 
 ```bash
 ./target/debug/jekt new /tmp/jekt-smoke-cpp && (cd /tmp/jekt-smoke-cpp && jekt run && jekt test && jekt build --release)
