@@ -50,14 +50,35 @@ fn pkgconf_command(bin: &str, with_paths: &[PathBuf]) -> Result<Command, String>
   Ok(command)
 }
 
+fn pkgconf_failure_detail(output: &std::process::Output) -> String {
+  let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+  if !stderr.is_empty() {
+    return stderr;
+  }
+  let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+  if !stdout.is_empty() {
+    return format!("stdout: {stdout}");
+  }
+  let status = output.status.code().map_or_else(|| "signal".to_string(), |code| code.to_string());
+  format!("no output (exit status {status})")
+}
+
+fn format_pkgconf_failure(action: &str, targets: &[String], output: &std::process::Output) -> String {
+  let status = output.status.code().map_or_else(|| "signal".to_string(), |code| code.to_string());
+  format!(
+    "{action} failed for '{}' (exit status {status}): {}",
+    targets.join(" "),
+    pkgconf_failure_detail(output)
+  )
+}
+
 fn run_pkgconf(bin: &str, with_paths: &[PathBuf], args: &[&str], context: &str) -> Result<std::process::Output, String> {
   let output = pkgconf_command(bin, with_paths)?
     .args(args)
     .output()
     .map_err(|e| format!("Failed to execute '{bin}': {e}"))?;
   if !output.status.success() {
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    return Err(format!("{context}: {stderr}"));
+    return Err(format!("{context}: {}", pkgconf_failure_detail(&output)));
   }
   Ok(output)
 }
@@ -396,7 +417,7 @@ impl PkgConfResolver {
       .output()
       .map_err(|e| format!("pkgconf --cflags failed: {e}"))?;
     if !cflags_out.status.success() {
-      return Err(String::from_utf8_lossy(&cflags_out.stderr).trim().to_string());
+      return Err(format_pkgconf_failure("pkgconf --cflags", &targets, &cflags_out));
     }
 
     let mut libs_args = vec!["--libs"];
@@ -410,7 +431,8 @@ impl PkgConfResolver {
       .output()
       .map_err(|e| format!("pkgconf --libs failed: {e}"))?;
     if !libs_out.status.success() {
-      return Err(String::from_utf8_lossy(&libs_out.stderr).trim().to_string());
+      let action = if static_link { "pkgconf --libs --static" } else { "pkgconf --libs" };
+      return Err(format_pkgconf_failure(action, &targets, &libs_out));
     }
 
     let mut cflags = split_shell_flags(&String::from_utf8_lossy(&cflags_out.stdout))?;
@@ -823,5 +845,27 @@ mod tests {
     ];
     assert_eq!(format_pkg_list(&list, false), "a     short\nlong  Long\nbare");
     assert_eq!(format_pkg_list(&list, true), "a\nlong\nbare");
+  }
+
+  #[test]
+  fn pkgconf_failure_fallback_preserves_context_when_stderr_is_empty() {
+    use std::os::unix::process::ExitStatusExt;
+    let output = std::process::Output {
+      status: std::process::ExitStatus::from_raw(1 << 8),
+      stdout: b"stdout diagnostic".to_vec(),
+      stderr: Vec::new(),
+    };
+    assert_eq!(pkgconf_failure_detail(&output), "stdout: stdout diagnostic");
+    let empty = std::process::Output {
+      status: std::process::ExitStatus::from_raw(1 << 8),
+      stdout: Vec::new(),
+      stderr: Vec::new(),
+    };
+    let message = format_pkgconf_failure("pkgconf --cflags", &["demo".to_string()], &empty);
+    assert!(
+      message.contains("pkgconf --cflags failed for 'demo' (exit status 1)"),
+      "{message}"
+    );
+    assert!(message.contains("no output (exit status 1)"), "{message}");
   }
 }

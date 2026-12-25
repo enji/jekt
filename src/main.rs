@@ -40,7 +40,11 @@ fn format_missing_example_error(wanted: &str, available: &[(String, PathBuf)]) -
 
 fn main() {
   if let Err(err) = run() {
-    eprintln!("error: {err}");
+    if err.trim().is_empty() {
+      eprintln!("error: unknown error (no details reported)");
+    } else {
+      eprintln!("error: {err}");
+    }
     std::process::exit(1);
   }
 }
