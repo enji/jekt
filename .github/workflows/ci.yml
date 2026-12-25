@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  QT_SELECT: qt5
+
+jobs:
+  ci:
+    name: Ubuntu / Rust stable
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            binutils \
+            build-essential \
+            clang \
+            llvm \
+            ninja-build \
+            pkgconf \
+            qtbase5-dev \
+            qtbase5-dev-tools \
+            qt5-qmake
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+
+      - name: Cache Cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Show tool versions
+        run: |
+          rustc --version
+          cargo --version
+          ninja --version
+          pkgconf --version
+          gcc --version | head -n 1
+          clang --version | head -n 1
+          llvm-ar --version | head -n 1
+          moc --version
+          pkgconf --modversion Qt5Core
+          pkgconf --modversion Qt5Widgets
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Run Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Run tests
+        env:
+          RUST_BACKTRACE: "1"
+        run: cargo test --locked
+
+      - name: Build
+        run: cargo build --locked
