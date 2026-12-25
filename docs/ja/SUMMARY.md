@@ -12,7 +12,7 @@
 - [プロジェクト構成](guide/project-layout.md)
 - [依存関係と pkgconf](guide/dependencies-and-pkgconf.md)
 - [ロックファイル](guide/lockfile.md)
-- [Qt と MOC](guide/qt-and-moc.md)
+- [Qt Widgets と MOC](guide/qt-and-moc.md)
 - [プロファイル・LTO・ツールチェイン](guide/profiles-lto-and-tooling.md)
 - [インストールと .pc 出力](guide/install-and-export-pc.md)
 

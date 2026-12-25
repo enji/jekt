@@ -10,10 +10,12 @@ The following environment is required to build and use Jekt.
 - `ar` (`gcc-ar` / `llvm-ar` are selected automatically when LTO is enabled)
 - `pkgconf` (or pass `--pkgconf pkg-config` to use `pkg-config`)
 
-Qt projects also require:
+Qt Widgets projects also require:
 
 - Qt5 or Qt6 `moc`, `uic`, and `rcc`
-- Matching `.pc` files such as `Qt5Core` / `Qt6Core`
+- Matching `.pc` files such as `Qt5Core` / `Qt5Widgets` or `Qt6Core` / `Qt6Widgets`
+
+Qt Quick / QML is not supported.
 
 ## Build from Source
 

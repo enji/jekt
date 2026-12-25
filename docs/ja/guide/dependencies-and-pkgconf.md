@@ -117,7 +117,7 @@ jekt pkg-rm fmt libfoo
 - `--optional` は詳細テーブル `{ optional = true }` を書き込みます。`--dev` / `--private` / `--path` は相互排他です。
 - `--path <DIR>` は `.pc` を出力するローカル Jekt プロジェクト専用です。対象ディレクトリに `Jekt.toml` が必要で、ライブラリターゲットと `export-pc` が有効であること、自分自身でないこと、`@<REQ>` / `--dev` / `--private` / `--optional` と併用しないことを検証します。成功時は `[workspace-dependencies]` に `{ path = "../..." }` を書き込みます。単なる `.pc` ディレクトリは `PKG_CONFIG_PATH` または `--with-path` を使ってください。
 - `--no-verify` は `pkgconf` の存在確認を省きます。`--dry-run` は変更内容だけを表示します。
-- `Qt5<Module>` / `Qt6<Module>` 名を追加すると、`[qt]` の設定例を stderr に警告します。`[qt]` を自動変更することはありません。
+- `Qt5<Module>` / `Qt6<Module>` 名（例: `Qt6Widgets`）を追加すると、`[qt]` の設定例を stderr に警告します。`[qt]` を自動変更することはありません。Qt Quick / QML モジュールはこの警告以外の特別扱いはありません。
 - `pkg-remove` は `--dev` / `--private` / `--workspace` で対象テーブルを限定でき、指定がなければ 4 つの依存テーブルすべてから削除します。対象が見つからない場合は書き込み前にエラーになります。空になったテーブル見出しは削除されます。
 
 > **注意:** `.pc` / `pkgconf` が唯一の依存契約です。CMake や Meson 向けの専用フラグ、手動 `cflags` / `libs` を対話的に管理する機能はありません。`pkgconf = false` の項目は `Jekt.toml` を直接編集してください。

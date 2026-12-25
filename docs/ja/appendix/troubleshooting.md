@@ -49,7 +49,7 @@ Cannot include "moc_widget.cpp" from src/bin/tool.cpp: inlining a project header
 - `examples/`、`tests/`、実際のバイナリエントリ（`[[bin]]` や `src/bin/*` の直下）では、ヘッダーの `moc_<stem>.cpp` をインライン化できません。共有 `src/` 実装ファイルへ移すか、インライン `.moc` を使ってください。
 - `src/bin/sub/widget.cpp` のようなネストした共有ソースは許可されます。
 
-## `moc` / `uic` / `rcc` が見つからない
+## `moc` / `uic` / `rcc` が見つからない（Qt Widgets）
 
 ```text
 Could not find Qt5 'moc' (verify qt5-base or equivalent is installed)
@@ -59,9 +59,9 @@ Could not find Qt5 'rcc'
 
 確認と対処:
 
-1. Qt 開発パッケージ（例: Qt5/Qt6 の base）をインストールします。
-2. `pkgconf --variable=libexecdir Qt5Core` などの変数でツールディレクトリが取得できるか確認します。
-3. `$PATH` に `moc-qt5` / `uic-qt5` / `rcc-qt5` または `moc` / `uic` / `rcc` を通します。
+1. Qt 開発パッケージ（例: `qt5-base` / `qtbase5-dev`、`qt6-base` / `qt6-base-dev`）をインストールします。
+2. `pkgconf --variable=libexecdir Qt5Core` や `pkgconf --variable=bindir Qt6Core` などの変数でツールディレクトリが取得できるか確認します。
+3. `$PATH` に `moc-qt5` / `uic-qt5` / `rcc-qt5`（または `moc-qt6` / `uic-qt6` / `rcc-qt6`）、または `moc` / `uic` / `rcc` を通します。Jekt は `.exe` を付加しないため、Windows では注意が必要です。
 4. `[qt].version` が実際の Qt と一致していることを確認します（既定は `"6"`）。
 
 ## ヘッダー MOC インライン化でクラス再定義エラーになる

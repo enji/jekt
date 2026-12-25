@@ -12,7 +12,7 @@
 - [Project Layout](guide/project-layout.md)
 - [Dependencies and pkgconf](guide/dependencies-and-pkgconf.md)
 - [Lockfile](guide/lockfile.md)
-- [Qt and MOC](guide/qt-and-moc.md)
+- [Qt Widgets and MOC](guide/qt-and-moc.md)
 - [Profiles, LTO, and Toolchains](guide/profiles-lto-and-tooling.md)
 - [Installation and .pc Output](guide/install-and-export-pc.md)
 

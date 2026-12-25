@@ -117,7 +117,7 @@ jekt pkg-rm fmt libfoo
 - `--optional` writes `{ optional = true }`. `--dev`, `--private`, and `--path` are mutually exclusive.
 - `--path <DIR>` is only for local Jekt projects that export `.pc`. It requires `<DIR>/Jekt.toml`, a library target with `export-pc` enabled, rejects self-dependencies, and cannot be combined with `@<REQ>` / `--dev` / `--private` / `--optional`. On success it writes `{ path = "../..." }` under `[workspace-dependencies]`. For plain `.pc` directories, use `PKG_CONFIG_PATH` or `--with-path`.
 - `--no-verify` skips the `pkgconf` existence check. `--dry-run` only prints the planned changes.
-- Adding a `Qt5<Module>` / `Qt6<Module>` name warns on stderr with a `[qt]` configuration example. Jekt never modifies `[qt]` automatically.
+- Adding a `Qt5<Module>` / `Qt6<Module>` name (for example `Qt6Widgets`) warns on stderr with a `[qt]` configuration example. Jekt never modifies `[qt]` automatically. Qt Quick / QML modules are not special-cased beyond this warning.
 - `pkg-remove` can scope to one table with `--dev` / `--private` / `--workspace`; without a flag it removes from all four dependency tables. Missing names error before writing, and empty table headers are removed.
 
 > **Note:** `.pc` / `pkgconf` is the only dependency contract. Jekt does not provide dedicated flags for CMake or Meson, or an interactive editor for manual `cflags` / `libs`. Edit `pkgconf = false` entries directly in `Jekt.toml`.

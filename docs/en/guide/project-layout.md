@@ -21,12 +21,12 @@ Extensions are case-sensitive.
 - The presence of `src/lib.*` enables a library target.
 - Files directly under `src/bin/` become convention binaries named by their file stem.
 - Sources nested deeper under `src/bin/`, such as `src/bin/sub/*.cpp`, belong to `src_sources` and are compiled as shared sources.
-- Headers under `src/` are candidates for Qt header MOC.
-- `.ui` and `.qrc` files under `src/` are recognized as Qt resources as well.
+- Headers under `src/` are candidates for Qt Widgets header MOC.
+- `.ui` and `.qrc` files under `src/` are recognized as Qt Widgets resources as well (`uic`/`rcc` inputs). No `.qml` files are discovered.
 
 ### `include/`
 
-Headers under `include/` are scanned recursively and are candidates for Qt header MOC. Source files, `.ui`, and `.qrc` are not discovered here.
+Headers under `include/` are scanned recursively and are candidates for Qt Widgets header MOC. Source files, `.ui`, `.qrc`, and `.qml` are not discovered here.
 
 ### `examples/`
 
@@ -43,7 +43,7 @@ Sources under `tests/` are scanned recursively, and each file stem becomes one t
 
 ### `ui/` and `resources/`
 
-`ui/` and `resources/` are scanned recursively, and `.ui` and `.qrc` files become Qt UIC/RCC generation inputs.
+`ui/` and `resources/` are scanned recursively, and `.ui` and `.qrc` files become Qt Widgets UIC/RCC generation inputs. `.qml` files are not scanned or compiled.
 
 ## Exclusion Rules
 

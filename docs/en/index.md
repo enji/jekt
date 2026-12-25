@@ -7,7 +7,7 @@ Jekt is a Cargo-like build-system frontend for C and C++ projects. It reads `Jek
 - Loading and validating `Jekt.toml`
 - Discovering sources under `src/`, `include/`, `examples/`, `tests/`, `ui/`, and `resources/`
 - Resolving `.pc` dependencies with `pkgconf` and collecting static/shared link flags
-- Generating Qt code-generation rules from `.ui`, `.qrc`, Qt headers, and inline `.moc` files
+- Generating Qt Widgets code-generation rules from `.ui`, `.qrc`, Qt headers, and inline `.moc` files
 - Generating `target/<profile>/build.ninja` and `compile_commands.json`
 - Deciding when to regenerate based on fingerprints
 - Managing `install` / `uninstall`, `clean`, and `Jekt.lock`
@@ -18,6 +18,7 @@ Jekt is a Cargo-like build-system frontend for C and C++ projects. It reads `Jek
 - Providing its own package manager in place of `pkgconf`
 - Replacing the system compiler or linker
 - Reimplementing Qt's `moc`, `uic`, or `rcc`
+- Supporting Qt Quick / QML (no `.qml` discovery, `QML_ELEMENT`, `qmltyperegistrar`, or `qmlcachegen`)
 
 ## Basic Workflow
 
@@ -34,5 +35,5 @@ jekt test
 ## How to Read This Documentation
 
 - If you are new to Jekt, start with [Installation](getting-started/installation.md) and [Quick Start](getting-started/quick-start.md).
-- For project layout, dependencies, lockfiles, and Qt integration, see the Guide pages.
+- For project layout, dependencies, lockfiles, and Qt Widgets integration, see the Guide pages.
 - Every subcommand and flag is documented in the [CLI Reference](reference/cli.md), and every `Jekt.toml` field is documented in the [Jekt.toml Reference](reference/manifest.md).

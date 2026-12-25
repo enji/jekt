@@ -1,10 +1,14 @@
-# Qt と MOC
+# Qt Widgets と MOC
 
-Jekt は Qt の `moc`、`uic`、`rcc` と `pkgconf` の Qt `.pc` を利用して Qt コード生成ルールを組み立てます。実装は `src/qt.rs`（検出・計画）と `src/ninja_qt.rs`（ルール・エッジ生成）に分かれています。
+Jekt は Qt の `moc`、`uic`、`rcc` と `pkgconf` の Qt `.pc` を利用して Qt Widgets のコード生成ルールを組み立てます。実装は `src/qt.rs`（検出・計画）と `src/ninja_qt.rs`（ルール・エッジ生成）に分かれています。
 
-## Qt の有効化
+Jekt の対象は Qt 5 / Qt 6 の **Qt Widgets** アプリケーションです。Qt Quick / QML には対応していません。`.qml` の探索、`QML_ELEMENT` などのマクロ検出、`qmltyperegistrar` / `qmlcachegen` の実行は行いません。`Qt6Quick` / `Qt6Qml` を通常の `pkgconf` 依存として指定することはできますが、QML のコンパイルと登録は利用者側で行う必要があります。
 
-- 明示的に `[qt]` テーブルを書くと有効になります。
+Qt 6 Widgets の検証状況: `tests/qt6_widgets.rs` は最小の Qt 6 Widgets アプリケーションをオフスクリーンでビルド・実行し、Qt 6.12.1 のホスト上でローカルに通過しています。CI には `.github/workflows/ci.yml` に Ubuntu の Qt 6 Widgets ジョブを設定済みですが、初回の実 CI 実行はまだです。
+
+## Qt Widgets の有効化
+
+- 明示的に `[qt]` テーブルを書くと Qt Widgets のツール探索（`moc` / `uic` / `rcc`）が有効になります。
 - `[qt]` がない場合は、`[dependencies]` / `[private-dependencies]` のキーが `Qt5` または `Qt6` で始まっていれば自動検出されます。
   - `Qt5*` が 1 つでもあれば `version = "5"`、なければ `"6"` です。
   - 自動検出時の `modules` は空で、既存の依存キーをそのまま使います。
@@ -34,10 +38,10 @@ Jekt は Qt の `moc`、`uic`、`rcc` と `pkgconf` の Qt `.pc` を利用して
 
 ## `.ui` と `.qrc`
 
-- `.ui` は `target/<profile>/qt/ui/ui_<stem>.h` を生成し、Qt と `.ui` がある場合は `-I<qt/ui>` が追加されます。
-- `.qrc` は `target/<profile>/qt/rcc/qrc_<flat_id>.cc` と `target/<profile>/obj/<package>/qt_rcc/qrc_<flat_id>.o` を生成します。
+- `.ui` は `qt_uic_<prefix>` で `target/<profile>/qt/ui/ui_<stem>.h` を生成し、Qt と `.ui` がある場合は `-I<qt/ui>` が追加されます。
+- `.qrc` は `qt_rcc_<prefix>` で `target/<profile>/qt/rcc/qrc_<flat_id>.cc` を生成し、`target/<profile>/obj/<package>/qt_rcc/qrc_<flat_id>.o` にコンパイルされます。`.qrc` はそのまま `rcc` に渡され、内部で参照される `.qml` は個別に探索・処理されません。
 - 生成された UI ヘッダーは対象コンパイルエッジに順序依存 `|| ui_*.h` として付きます。ヘッダー MOC / RCC のコンパイルエッジにも同じ順序依存が付きます。
-- `src/`、`ui/`、`resources/` の `.ui` / `.qrc` が対象です。
+- `src/`、`ui/`、`resources/` の `.ui` / `.qrc` が対象です。探索されるのは `.ui` と `.qrc` のみで、`.qml` は無視されます。
 
 ## インライン `<stem>.moc`
 
@@ -135,9 +139,11 @@ int Widget::value() const { return d->value; }
 - インライン化された `moc_*.cpp` は `compile_commands.json` に独立した TU として出力されません。
 - 生成されたヘッダー MOC ファイルはヘッダー自身をインクルードします。ヘッダーには `#pragma once` またはインクルードガードを付けてください。
 
-## Qt 関連の現在の制限
+## Qt Widgets 関連の現在の制限
 
 - `qt_moc` には `-std` が渡されません。
 - `qt_moc` に depfile は設定されていないため、MOC が参照する推移的なヘッダー変更は自動追跡されません。
 - ヘッダーごとの追加 `-I` は付与されません。
 - `[dev-dependencies]` のインクルードフラグは `qt_moc` に渡されません。
+- Qt Quick / QML には対応していません（`.qml` 探索、`QML_ELEMENT` 検出、`qmltyperegistrar`、`qmlcachegen` なし）。
+- ツール探索は `.exe` を付加せず、`Qt<version>Core.pc` の変数または `$PATH` に依存します。Windows の注意点は [制限事項](../appendix/limitations.md) を参照してください。

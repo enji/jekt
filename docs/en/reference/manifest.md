@@ -83,11 +83,13 @@ All fields are optional.
 
 ## `[qt]`
 
+Configures Qt Widgets code generation (`moc`, `uic`, `rcc`). Qt Quick / QML is not supported.
+
 - `enabled` (bool, default `true`)
 - `version` (string, default `"6"`): `"5"` or `"6"`
 - `modules` (string array, default `["Widgets"]`): each element adds a `Qt<version><module>` dependency.
 
-If `[qt]` is omitted, Qt is auto-detected when dependency keys start with `Qt5*` / `Qt6*`. If at least one `Qt5*` key exists, the version is `"5"`; otherwise `"6"`, with empty modules.
+If `[qt]` is omitted, Qt Widgets is auto-detected when dependency keys start with `Qt5*` / `Qt6*`. If at least one `Qt5*` key exists, the version is `"5"`; otherwise `"6"`, with empty modules.
 
 ## Dependency Tables
 

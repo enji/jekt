@@ -24,12 +24,14 @@ Jekt never implements its own build executor or package manager.
 - `pkgconf` (or pass `--pkgconf pkg-config`)
 - `gcc`/`g++` or `clang`/`clang++`
 - `ar` (`gcc-ar` / `llvm-ar` are preferred automatically when LTO is enabled)
-- For Qt projects: Qt5 or Qt6 `moc`, `uic`, and `rcc` plus the matching `pkgconf` `.pc` files
+- For Qt Widgets projects: Qt5 or Qt6 `moc`, `uic`, and `rcc` plus the matching `pkgconf` `.pc` files (`Qt5Core`/`Qt5Widgets` or `Qt6Core`/`Qt6Widgets`)
 
 ## Platform / Support Status
 
-- Live integration tests verify Linux with GCC/Clang toolchains and Qt5.
-- Qt6 and Windows / MSVC are not live-tested yet.
+- Live integration tests verify Linux with GCC/Clang toolchains and Qt Widgets on Qt5 and Qt6 (`tests/qt6_widgets.rs` passed locally against Qt 6.12.1).
+- A dedicated Ubuntu Qt 6 Widgets CI job is configured in `.github/workflows/ci.yml` (pending its first live CI run).
+- Qt Quick / QML is not supported (no `.qml` discovery, `QML_ELEMENT` detection, `qmltyperegistrar`, or `qmlcachegen`).
+- Windows / MSVC and MSYS2 UCRT64 are not yet supported or verified.
 
 ## Build and Install
 
@@ -109,8 +111,9 @@ jekt pkg-rm fmt libfoo
 
 `src/lib.*` targets without a `[lib]` table default to static libraries with `export-pc = true`; internal-only libraries can add `[lib]` with `export-pc = false` to opt out of `.pc` export.
 
-### Qt and MOC
+### Qt Widgets and MOC
 
+- Jekt targets Qt Widgets projects (Qt 5 and Qt 6) using `moc`, `uic`, and `rcc`. Qt Quick / QML is not supported: `.qml` files are not discovered, `QML_ELEMENT` is not detected, and `qmltyperegistrar` / `qmlcachegen` are not invoked.
 - Source-local inline `#include "<stem>.moc"` is supported in C++ sources under `src/` (including `src/bin/*` and `src/main.*`), `examples/` (`examples/<name>.<ext>` and `examples/<name>/main.<ext>`), and `tests/` (recursive). Explicit `[[bin]]` sources outside `src/` and non-`main` nested files under `examples/<name>/` are not scanned.
 - Shared `src/` implementation files can use `#include "<optional_dir>/moc_<stem>.cpp"` to inline a project header's generated MOC. Standalone `moc_<flat_id>.cc` generation is suppressed for inlined headers; ambiguity, duplicate includes, and use from binaries, `examples/`, or `tests/` are errors. Generated header MOC files include the header itself, so headers should use `#pragma once` or include guards.
 - `src/qt.rs` uses lexer-based comment/string/raw-string handling and exact macro detection for `Q_OBJECT`, `Q_GADGET`, `Q_NAMESPACE`, and `Q_NAMESPACE_EXPORT`. Inline MOC compile dependencies are implicit (`|`) before order-only UI dependencies (`||`), with per-source `-I<moc_dir>` overrides; `compile_commands.json` excludes generated `.moc` and inlined `moc_*.cpp` files as standalone translation units.
@@ -189,17 +192,18 @@ export LD_LIBRARY_PATH="$HOME/.jekt/lib"  # shared libraries
 cargo test
 ```
 
-The repository contains 51 unit tests and 73 integration tests (`8` in `tests/clean.rs`, `4` in `tests/export_pc.rs`, `8` in `tests/install.rs`, `6` in `tests/items_7_9.rs`, `10` in `tests/lockfile.rs`, `6` in `tests/pkg_edit.rs`, `5` in `tests/pkg_query.rs`, `12` in `tests/qt_inline_moc.rs`, `7` in `tests/section5_items.rs`, `7` in `tests/uninstall.rs`).
+The repository contains 54 unit tests and 74 integration tests (`8` in `tests/clean.rs`, `4` in `tests/export_pc.rs`, `8` in `tests/install.rs`, `6` in `tests/items_7_9.rs`, `10` in `tests/lockfile.rs`, `6` in `tests/pkg_edit.rs`, `5` in `tests/pkg_query.rs`, `1` in `tests/qt6_widgets.rs`, `12` in `tests/qt_inline_moc.rs`, `7` in `tests/section5_items.rs`, `7` in `tests/uninstall.rs`).
 
 - Integration tests create isolated temporary directories and clean them with `Drop` guards.
 - Checks that depend on external tools (`gcc`/`g++`, `ninja`, `readelf`, `pkgconf`, Qt tools) print an explicit `SKIP` reason instead of passing silently.
 - The live Qt5 tests probe Qt5 `pkgconf` packages, Qt5 `moc`/`uic`/`rcc`, `g++`, and `ninja`; they cover inline `.moc` in examples/tests and header-MOC inlining, running when prerequisites are available and skipping cleanly otherwise.
+- `tests/qt6_widgets.rs` probes Qt6 `pkgconf` packages (`Qt6Core`/`Qt6Widgets`) and Qt 6 `moc`/`uic`/`rcc`, then builds and runs a minimal Qt 6 Widgets application offscreen.
 
 ## Documentation
 
 - [User documentation (English)](docs/en/SUMMARY.md) / [ユーザードキュメント (日本語)](docs/ja/SUMMARY.md) — mdBook-ready manuals; each language tree is standalone.
 - [Manifest reference](spec/manifest.md) — complete `Jekt.toml` schema, defaults, dependencies, features, and profiles.
-- [Build pipeline](spec/build-pipeline.md) — source discovery, excludes, compilation/linking, flag quoting, LTO/`ar`, `pkgconf`, Qt MOC/UIC/RCC, fingerprinting, regeneration, and `compile_commands.json`.
+- [Build pipeline](spec/build-pipeline.md) — source discovery, excludes, compilation/linking, flag quoting, LTO/`ar`, `pkgconf`, Qt Widgets MOC/UIC/RCC, fingerprinting, regeneration, and `compile_commands.json`.
 - [AGENTS.md](AGENTS.md) — repository layout, coding conventions, and agent verification commands.
 
 ## License

@@ -1,10 +1,14 @@
-# Qt and MOC
+# Qt Widgets and MOC
 
-Jekt builds Qt code-generation rules using Qt's `moc`, `uic`, and `rcc` together with Qt `.pc` files from `pkgconf`. The implementation is split between `src/qt.rs` (detection and planning) and `src/ninja_qt.rs` (rule and edge emission).
+Jekt builds Qt Widgets code-generation rules using Qt's `moc`, `uic`, and `rcc` together with Qt `.pc` files from `pkgconf`. The implementation is split between `src/qt.rs` (detection and planning) and `src/ninja_qt.rs` (rule and edge emission).
 
-## Enabling Qt
+Jekt targets **Qt Widgets** applications on Qt 5 and Qt 6. Qt Quick / QML is not supported: `.qml` files are not discovered, `QML_ELEMENT` and related macros are not detected, and `qmltyperegistrar` / `qmlcachegen` are not invoked. `Qt6Quick` / `Qt6Qml` can still be listed as ordinary `pkgconf` dependencies, but QML compilation and registration are left to the user.
 
-- Writing an explicit `[qt]` table enables Qt.
+Qt 6 Widgets live verification status: `tests/qt6_widgets.rs` builds and runs a minimal Qt 6 Widgets application offscreen and passes locally against Qt 6.12.1. CI has a dedicated Ubuntu Qt 6 Widgets job configured in `.github/workflows/ci.yml`; its first live run is pending.
+
+## Enabling Qt Widgets
+
+- Writing an explicit `[qt]` table enables Qt Widgets tool discovery (`moc`, `uic`, `rcc`).
 - If `[qt]` is absent and a key in `[dependencies]` / `[private-dependencies]` starts with `Qt5` or `Qt6`, Qt is auto-detected.
   - If at least one `Qt5*` dependency exists, `version = "5"`; otherwise `"6"`.
   - Auto-detected `modules` is empty, so the existing dependency keys are used as-is.
@@ -34,10 +38,10 @@ If a tool is missing, Jekt reports an error (for example `Could not find Qt5 'mo
 
 ## `.ui` and `.qrc`
 
-- `.ui` files generate `target/<profile>/qt/ui/ui_<stem>.h`, and `-I<qt/ui>` is added when Qt and `.ui` files are present.
-- `.qrc` files generate `target/<profile>/qt/rcc/qrc_<flat_id>.cc` and `target/<profile>/obj/<package>/qt_rcc/qrc_<flat_id>.o`.
+- `.ui` files generate `target/<profile>/qt/ui/ui_<stem>.h` via `qt_uic_<prefix>`, and `-I<qt/ui>` is added when Qt and `.ui` files are present.
+- `.qrc` files generate `target/<profile>/qt/rcc/qrc_<flat_id>.cc` via `qt_rcc_<prefix>`, compiled to `target/<profile>/obj/<package>/qt_rcc/qrc_<flat_id>.o`. The `.qrc` file is passed to `rcc` as-is; `.qml` files referenced by it are not discovered or processed separately.
 - Generated UI headers are attached to affected compilation edges as order-only dependency `|| ui_*.h`. Header MOC and RCC compilation edges receive the same order-only dependency.
-- Inputs are `.ui` / `.qrc` files under `src/`, `ui/`, and `resources/`.
+- Inputs are `.ui` / `.qrc` files under `src/`, `ui/`, and `resources/`. Only `.ui` and `.qrc` are scanned; `.qml` is ignored.
 
 ## Inline `<stem>.moc`
 
@@ -135,9 +139,11 @@ int Widget::value() const { return d->value; }
 - Inlined `moc_*.cpp` files are not emitted as standalone translation units in `compile_commands.json`.
 - Generated header MOC files include the header itself. Headers must use `#pragma once` or an include guard.
 
-## Current Qt Limitations
+## Current Qt Widgets Limitations
 
 - `qt_moc` does not receive `-std`.
 - `qt_moc` has no depfile, so transitive header changes referenced by MOC are not tracked automatically.
 - No per-header extra `-I` is added.
 - `[dev-dependencies]` include flags are not passed to `qt_moc`.
+- Qt Quick / QML is not supported: no `.qml` discovery, `QML_ELEMENT` detection, `qmltyperegistrar`, or `qmlcachegen`.
+- Tool lookup does not append `.exe` and relies on `Qt<version>Core.pc` variables or `$PATH`; see the Windows notes in [Limitations](../appendix/limitations.md).

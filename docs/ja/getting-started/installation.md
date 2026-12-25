@@ -10,10 +10,12 @@ Jekt をビルド・利用するには次の環境が必要です。
 - `ar`（LTO 利用時は `gcc-ar` / `llvm-ar` を自動選択）
 - `pkgconf`（または `--pkgconf pkg-config` で `pkg-config` を指定）
 
-Qt プロジェクトでは追加で次が必要です。
+Qt Widgets プロジェクトでは追加で次が必要です。
 
 - Qt5 または Qt6 の `moc`、`uic`、`rcc`
-- 対応する `Qt5Core` / `Qt6Core` などの `.pc` ファイル
+- 対応する `Qt5Core` / `Qt5Widgets` または `Qt6Core` / `Qt6Widgets` などの `.pc` ファイル
+
+Qt Quick / QML には対応していません。
 
 ## ソースからビルドする
 

@@ -2,8 +2,9 @@
 
 現在の実装で確認されている制約です。将来の変更で解消される可能性があります。
 
-## Qt / MOC
+## Qt Widgets / MOC
 
+- Jekt の対象は Qt Widgets（Qt 5 / Qt 6）です。Qt Quick / QML には対応していません（`.qml` 探索、`QML_ELEMENT` 検出、`qmltyperegistrar`、`qmlcachegen` なし）。
 - `qt_moc` に `-std` は渡されません。
 - `qt_moc` に depfile はなく、MOC 入力が参照する推移的なヘッダー変更は自動追跡されません。必要に応じて `--force` や `clean` を使ってください。
 - ヘッダーごとの追加 `-I` は付与されません。
@@ -34,7 +35,7 @@
 ## その他
 
 - C++20 モジュール（`dyndep`）は未対応です。
-- Windows / MSVC は第一級サポート外です（Linux 向けの POSIX パス、GCC/Clang フラグ、`.a` / `.so` が前提）。
+- Windows / MSVC および MSYS2 UCRT64 は未対応・未検証です（Linux 向けの POSIX パス、GCC/Clang フラグ、`.a` / `.so`、権限を必要とする `compile_commands.json` シンボリックリンクが前提）。Qt のツール探索は `.exe` を付加しません。
 - `jekt clean` は `Jekt.toml` のないディレクトリでは実行できません（無関係な `target/` を保護するため）。
 - `jekt pkg-add --path` は `.pc` を出力する Jekt プロジェクト専用です。単なる `.pc` ディレクトリは `PKG_CONFIG_PATH` や `--with-path` で扱います。
 - `pkgconf = false` の手動依存は `.pc` の `Requires` / `Requires.private` に含まれません。

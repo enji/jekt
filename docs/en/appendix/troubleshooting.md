@@ -49,7 +49,7 @@ Cannot include "moc_widget.cpp" from src/bin/tool.cpp: inlining a project header
 - `examples/`, `tests/`, and actual binary entries (`[[bin]]` and direct `src/bin/*` convention binaries) cannot inline a header's `moc_<stem>.cpp`. Move it to a shared `src/` implementation file or use an inline `.moc` instead.
 - Nested shared sources such as `src/bin/sub/widget.cpp` are allowed.
 
-## `moc` / `uic` / `rcc` Not Found
+## `moc` / `uic` / `rcc` Not Found (Qt Widgets)
 
 ```text
 Could not find Qt5 'moc' (verify qt5-base or equivalent is installed)
@@ -59,9 +59,9 @@ Could not find Qt5 'rcc'
 
 Checks and fixes:
 
-1. Install the Qt development packages (such as Qt5/Qt6 base).
-2. Check that variables such as `pkgconf --variable=libexecdir Qt5Core` return the tool directory.
-3. Put `moc-qt5` / `uic-qt5` / `rcc-qt5` or `moc` / `uic` / `rcc` on `$PATH`.
+1. Install the Qt development packages (such as `qt5-base` / `qtbase5-dev` or `qt6-base` / `qt6-base-dev`).
+2. Check that variables such as `pkgconf --variable=libexecdir Qt5Core` or `pkgconf --variable=bindir Qt6Core` return the tool directory.
+3. Put `moc-qt5` / `uic-qt5` / `rcc-qt5` (or `moc-qt6` / `uic-qt6` / `rcc-qt6`) or `moc` / `uic` / `rcc` on `$PATH`. Jekt does not append `.exe`, which matters on Windows.
 4. Ensure `[qt].version` matches the installed Qt version (default is `"6"`).
 
 ## Class Redefinition Error with Header MOC Inlining

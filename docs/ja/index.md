@@ -7,7 +7,7 @@ Jekt は、C および C++ プロジェクト向けの Cargo ライクなビル�
 - `Jekt.toml` の読み込みと検証
 - `src/`、`include/`、`examples/`、`tests/`、`ui/`、`resources/` のソース探索
 - `pkgconf` による `.pc` 依存関係の解決と静的/動的リンクフラグの収集
-- `.ui` / `.qrc` / Qt ヘッダー / インライン `.moc` からの Qt コード生成ルール
+- `.ui` / `.qrc` / Qt ヘッダー / インライン `.moc` からの Qt Widgets コード生成ルール
 - `target/<profile>/build.ninja` と `compile_commands.json` の生成
 - フィンガープリントによる再生成の判定
 - `install` / `uninstall`、`clean`、`Jekt.lock` の管理
@@ -18,6 +18,7 @@ Jekt は、C および C++ プロジェクト向けの Cargo ライクなビル�
 - `pkgconf` の代わりに独自のパッケージマネージャーを持つこと
 - システムのコンパイラやリンカーを置き換えること
 - Qt の `moc` / `uic` / `rcc` を再実装すること
+- Qt Quick / QML への対応（`.qml` 探索、`QML_ELEMENT`、`qmltyperegistrar`、`qmlcachegen` なし）
 
 ## 基本ワークフロー
 
@@ -34,5 +35,5 @@ jekt test
 ## ドキュメントの読み方
 
 - 初めて使う場合は [インストール](getting-started/installation.md) と [クイックスタート](getting-started/quick-start.md) から始めてください。
-- プロジェクトの配置や依存関係、ロックファイル、Qt 連携は「ガイド」を参照してください。
+- プロジェクトの配置や依存関係、ロックファイル、Qt Widgets 連携は「ガイド」を参照してください。
 - すべてのサブコマンドとフラグは [CLI リファレンス](reference/cli.md)、`Jekt.toml` の全項目は [Jekt.toml リファレンス](reference/manifest.md) にあります。

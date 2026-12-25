@@ -83,11 +83,13 @@ ldflags = []
 
 ## `[qt]`
 
+Qt Widgets のコード生成（`moc`、`uic`、`rcc`）を設定します。Qt Quick / QML には対応していません。
+
 - `enabled`（bool、既定 `true`）
 - `version`（文字列、既定 `"6"`）: `"5"` または `"6"`
 - `modules`（文字列配列、既定 `["Widgets"]`）: 各要素は `Qt<version><module>` 依存を追加します。
 
-`[qt]` がない場合は、依存キーが `Qt5*` / `Qt6*` で始まることから自動検出されます。`Qt5*` が 1 つでもあれば version `"5"`、なければ `"6"` で、modules は空です。
+`[qt]` がない場合は、依存キーが `Qt5*` / `Qt6*` で始まることから Qt Widgets が自動検出されます。`Qt5*` が 1 つでもあれば version `"5"`、なければ `"6"` で、modules は空です。
 
 ## 依存関係テーブル
 

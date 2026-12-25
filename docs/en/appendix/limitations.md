@@ -2,8 +2,9 @@
 
 These constraints are present in the current implementation and may be removed in future changes.
 
-## Qt / MOC
+## Qt Widgets / MOC
 
+- Jekt targets Qt Widgets (Qt 5 and Qt 6). Qt Quick / QML is not supported: `.qml` files are not discovered, `QML_ELEMENT` is not detected, and `qmltyperegistrar` / `qmlcachegen` are not invoked.
 - `qt_moc` does not receive `-std`.
 - `qt_moc` has no depfile, so transitive header changes referenced by MOC are not tracked automatically. Use `--force` or `clean` when needed.
 - No per-header extra `-I` is added.
@@ -34,7 +35,7 @@ These constraints are present in the current implementation and may be removed i
 ## Other
 
 - C++20 modules (`dyndep`) are not supported.
-- Windows / MSVC is not first-class supported (Linux-oriented POSIX paths, GCC/Clang flags, and `.a` / `.so` are assumed).
+- Windows / MSVC and MSYS2 UCRT64 are not yet supported or verified (Linux-oriented POSIX paths, GCC/Clang flags, `.a` / `.so`, and privileged `compile_commands.json` symlinks are assumed). Qt tool lookup does not append `.exe`.
 - `jekt clean` cannot run in a directory without `Jekt.toml` (to protect unrelated `target/` directories).
 - `jekt pkg-add --path` is only for Jekt projects that output `.pc`. Plain `.pc` directories are handled with `PKG_CONFIG_PATH` or `--with-path`.
 - Manual dependencies with `pkgconf = false` are not included in `.pc` `Requires` / `Requires.private`.
