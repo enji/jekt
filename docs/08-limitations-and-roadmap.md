@@ -54,11 +54,8 @@ See [Qt Widgets Integration](06-qt-widgets.md) for full rules and examples.
 
 `[toolchain].pkgconf` is read by `pkg-list`, `pkg-search`, `pkg-info`, and `pkg-add` only (`--pkgconf` > `[toolchain].pkgconf` > `pkgconf`). Build commands (`generate`, `build`, `run`, `test`, `install`) use the CLI `--pkgconf` value (default `pkgconf`) and do not read `[toolchain].pkgconf`.
 
-## Roadmap (Unscheduled Candidates)
+## Roadmap
 
-These items are out of scope for `v0.1.0` and have no committed release date:
+Out of scope for `v0.1.0`, with no committed release date:
 
-- **Distribution channels:** Publishing through `crates.io`, AUR, and prebuilt GitHub Releases binaries in addition to building from source.
-- **Windows support:** Evaluating MSYS2 UCRT64 (and `.exe` tool lookup / symlink alternatives).
-- **Lockfile and install tracking:** Exploring richer lockfile metadata and an install manifest for more accurate `uninstall`.
-- **CI consistency:** Completing the first live run of the Ubuntu `qt6-widgets` GitHub Actions job.
+- **Windows support (MSYS2 UCRT64):** Targeting MSYS2 UCRT64, including `.exe` Qt tool lookup and an alternative to `compile_commands.json` symlinks.
