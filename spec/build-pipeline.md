@@ -53,7 +53,7 @@ Ninja rules emitted in the root build file:
 
 - `c_compile`: `$cc -MMD -MF $out.d $cflags $includes $defines -c $in -o $out` with `depfile = $out.d`, `deps = gcc`.
 - `cxx_compile`: `$cxx -MMD -MF $out.d $cxxflags $includes $defines -c $in -o $out` with `depfile = $out.d`, `deps = gcc`.
-- `archive_static`: `rm -f $out && $ar rcs $out $in`.
+- `archive_static`: `rm -f $out && $ar rcs $out $in` on Unix; `$ar rcs $out $in` on Windows (`archive_static_command()`), because Windows Ninja executes rule commands directly via `CreateProcess` without a shell, so `&&` chaining is not interpreted. Caveat: `ar rcs` does not remove members whose object files were deleted, so incremental Windows builds can leave stale members in an existing static archive.
 - `link_c`: `$cc $in -o $out $ldflags $libs`.
 - `link_cxx`: `$cxx $in -o $out $ldflags $libs`.
 
@@ -88,14 +88,15 @@ Linker selection (`link_c` vs `link_cxx`):
 
 ### Ninja/shell emission
 
-`format_ninja_shell_flags` emits each token for Ninja plus `/bin/sh`:
+`format_ninja_shell_flags` emits each token via `quote_ninja_shell_arg` for Ninja plus the platform rule runner (`/bin/sh` on Unix; direct `CreateProcess` argument parsing on Windows):
 
 - Plain tokens remain unquoted (for example `-O3`, `-Wall`, `-std=c++23`, `-I/usr/include`).
-- Tokens are POSIX single-quoted if empty or if they contain whitespace, `'`, `"`, `\`, `$`, or shell metacharacters `` ` ; & | < > ( ) * ? # ~ ! ``.
-- Quoting applies `'` -> `'\''` and then escapes `$` as `$$` for Ninja; spaces inside single quotes are not converted to Ninja `$ `.
-- Applied to all global and per-target `cflags`, `cxxflags`, `ldflags`, `includes`, `defines`, and `libs`.
-- Build-edge file paths use `escape_ninja` (`$` -> `$$`, space -> `$ `).
-- `rpath = true` stores raw `-Wl,-rpath,$ORIGIN`; emission produces `'-Wl,-rpath,$$ORIGIN'`, which preserves literal `$ORIGIN` through Ninja and `/bin/sh`.
+- Tokens are quoted if empty or if they contain whitespace, `'`, `"`, `\`, `$`, or shell metacharacters `` ` ; & | < > ( ) * ? # ~ ! `` (same trigger set on both platforms).
+- Unix: POSIX single-quoting applies `'` -> `'\''` and then escapes `$` as `$$` for Ninja; spaces inside single quotes are not converted to Ninja `$ `.
+- Windows: `quote_windows_arg` applies `CommandLineToArgvW` / MSVCRT double-quoting: the value is wrapped in `"..."`; consecutive `\` are buffered and emitted as `2*n + 1` backslashes before a literal `"`, `n` backslashes before any other character, and `2*n` backslashes before the closing `"`; single quotes `'` are literal characters; `$` is escaped as `$$` for Ninja; no `cmd.exe` `^` escaping is applied because Ninja runs rule commands directly via `CreateProcess`.
+- Applied to all global and per-target `cflags`, `cxxflags`, `ldflags`, `includes`, `defines`, and `libs`, and to the `regenerate_ninja` argument list.
+- Build-edge file paths use `escape_ninja` (`$` -> `$$`, space -> `$ `, `:` -> `$:`).
+- `rpath = true` stores raw `-Wl,-rpath,$ORIGIN`; on Unix emission produces `'-Wl,-rpath,$$ORIGIN'`, which preserves literal `$ORIGIN` through Ninja and `/bin/sh` (the flag is omitted on Windows as ELF-only).
 
 ## LTO and toolchain selection
 
@@ -192,13 +193,13 @@ $self_exe generate --profile '<profile>' --force --pkgconf '<bin>'
   [--cc '<cc>'] [--cxx '<cxx>']
 ```
 
-Arguments are POSIX single-quoted and `$` is escaped as `$$` for Ninja (`quote_ninja_shell_arg`). The rule has `generator = 1`, takes `Jekt.toml` as input, and outputs `build.ninja`.
+Arguments are quoted with `quote_ninja_shell_arg` and `$` is escaped as `$$` for Ninja: POSIX single-quoted on Unix (`--profile 'dev'`) and `CommandLineToArgvW` double-quoted on Windows (`--profile "dev"`, with `'` treated as a literal character). The rule has `generator = 1`, takes `Jekt.toml` as input, and outputs `build.ninja`.
 
 ### `compile_commands.json`
 
 - `sync_compile_commands` runs `ninja -f <target>/build.ninja -t compdb c_compile cxx_compile`.
 - The JSON output is written to `target/<profile>/compile_commands.json`.
-- The project-root `compile_commands.json` is replaced by a relative symlink to `target/<profile>/compile_commands.json` (unix symlink; Windows file symlink fallback).
+- The project-root `compile_commands.json` is a relative symlink to `target/<profile>/compile_commands.json` on Unix; on Windows it is a byte copy (see [Windows MSYS2 UCRT64 support](windows-msys2.md)).
 - Refresh occurs when regeneration happened, the profile compdb is missing, or the root symlink is missing.
 - Inline `.moc` files and header-inlined `moc_*.cpp` files are included by source compile edges, so `compile_commands.json` carries per-source `-I` overrides on those entries and contains no compile entry for the generated `.moc` / inlined `moc_*.cpp`; non-inlined header-generated MOC `.cc` files continue to appear as normal `cxx_compile` entries.
 
