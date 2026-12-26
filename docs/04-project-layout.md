@@ -30,7 +30,7 @@ my-project/
 | `target/` | Generated Ninja files, compilation databases, intermediate artifacts, and built binaries/libraries. |
 | `compile_commands.json` | Symlink pointing to the active profile's compilation database for editor/LSP tooling. |
 
-- **Source extensions:** C++ templates use `.cc` and `.hh`; pure C and mixed templates also use C sources/headers.
+- **Source extensions:** C++ templates use `.cc` and `.hh`; pure C and mixed templates also use C sources/headers. User configuration (`config.toml`) can change the `src/main.<ext>` extension and add extra initial files (`[[new.files]]`); see [`new` / `init`](03-usage/01-new-init.md#user-configuration-configtoml).
 - **Exclusions:** Discovery always ignores components named `target`, `.git`, and `build`. `[build].exclude` adds project-relative POSIX globs:
   - `*` matches zero or more characters other than `/`; `?` matches one such character.
   - `**/` matches zero or more directory levels; a standalone or trailing `**` matches any string including `/`.

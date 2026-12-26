@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **User configuration (`$XDG_CONFIG_HOME/jekt/config.toml`):** Optional defaults for `jekt new` and `jekt init`: `[new].test_framework` (`none`, `doctest`, `catch2`, `gtest`, `qt-test`), `[new.main]` / `[new.main.<template>]` customization of the `src/main.<ext>` extension and content, and `[[new.files]]` extra initial files with path-safety checks, `executable` bits, `when_exists`, and opt-in `{{name}}` interpolation. New CLI flags on `new` and `init`: `--config <PATH>`, `--no-user-config`, and `--test-framework <NAME>`. Non-`none` test frameworks add a deterministic `[dev-dependencies]` entry (`doctest`, `catch2-with-main`, `gtest_main`, or `Qt6Test`/`Qt5Test` for Qt templates only) and fall back with a warning when incompatible with the selected template. See [`new` / `init`](docs/03-usage/01-new-init.md) and `spec/user-config.md`.
+
 ## [0.1.0] - 2026-12-26
 
 Initial public release of **Jekt**, a Rust-based Ninja build generator and CLI for C/C++ and Qt Widgets projects on Linux. Dual-licensed under **MIT OR Apache-2.0**.

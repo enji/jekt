@@ -41,6 +41,7 @@ AGENTS.md                   # agent guidelines
 README.md                   # project overview and quickstart
 spec/manifest.md            # Jekt.toml schema reference
 spec/build-pipeline.md      # build/scanner/Qt/regeneration behavior
+spec/user-config.md         # user config.toml specification for v0.2.0
 docs/                       # 30 mdBook-ready files (docs/en/ and docs/ja/, each SUMMARY.md + 14 pages; standalone per language tree)
 ```
 
