@@ -280,17 +280,15 @@ pub(crate) struct QtToolchain {
 }
 
 pub(crate) fn is_executable_file(path: &Path) -> bool {
-  if !path.is_file() {
-    return false;
-  }
   #[cfg(unix)]
   {
     use std::os::unix::fs::PermissionsExt;
-    if path.metadata().map(|m| m.permissions().mode() & 0o111 == 0).unwrap_or(true) {
-      return false;
-    }
+    path.is_file() && path.metadata().map(|m| m.permissions().mode() & 0o111 != 0).unwrap_or(false)
   }
-  true
+  #[cfg(not(unix))]
+  {
+    path.is_file()
+  }
 }
 
 fn executable_candidates(name: &str) -> Vec<String> {

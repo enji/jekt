@@ -40,17 +40,15 @@ pub fn exe_candidates(name: &str) -> Vec<String> {
 }
 
 pub fn is_executable(path: &Path) -> bool {
-  if !path.is_file() {
-    return false;
-  }
   #[cfg(unix)]
   {
     use std::os::unix::fs::PermissionsExt;
-    if path.metadata().map(|meta| meta.permissions().mode() & 0o111 == 0).unwrap_or(true) {
-      return false;
-    }
+    path.is_file() && path.metadata().map(|meta| meta.permissions().mode() & 0o111 != 0).unwrap_or(false)
   }
-  true
+  #[cfg(not(unix))]
+  {
+    path.is_file()
+  }
 }
 
 pub fn find_on_path(name: &str) -> Option<PathBuf> {
