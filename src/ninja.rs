@@ -37,6 +37,12 @@ pub(crate) fn escape_ninja(s: &str) -> String {
   normalize_path_text(s).replace('$', "$$").replace(':', "$:").replace(' ', "$ ")
 }
 
+pub(crate) fn archive_static_command() -> &'static str {
+  // Windows Ninja invokes rules directly without a shell, so `rm -f ... && ...` chaining
+  // silently skips the archive step. `ar rcs` creates or updates the archive in place.
+  if cfg!(windows) { "$ar rcs $out $in" } else { "rm -f $out && $ar rcs $out $in" }
+}
+
 pub(crate) fn quote_ninja_shell_arg(value: &str) -> String {
   let shell_quoted = format!("'{}'", value.replace('\'', "'\\''"));
   shell_quoted.replace('$', "$$")
@@ -526,7 +532,7 @@ pub(crate) fn generate_project_inner(
     ninja.push(String::new());
 
     ninja.push("rule archive_static".to_string());
-    ninja.push("  command = rm -f $out && $ar rcs $out $in".to_string());
+    ninja.push(format!("  command = {}", archive_static_command()));
     ninja.push("  description = AR $out".to_string());
     ninja.push(String::new());
 
@@ -1177,6 +1183,22 @@ mod tests {
     assert_eq!(escape_ninja(r"\\?\C:\work\a b"), "C$:/work/a$ b");
     assert_eq!(escape_ninja("plain/path"), "plain/path");
     assert_eq!(escape_ninja("a$b"), "a$$b");
+  }
+
+  #[test]
+  fn archive_static_command_avoids_shell_chaining_on_windows() {
+    let command = archive_static_command();
+    assert!(command.contains("$ar rcs"), "unexpected archive command: {command}");
+    #[cfg(windows)]
+    assert!(
+      !command.contains("&&"),
+      "Windows archive command must not rely on shell chaining: {command}"
+    );
+    #[cfg(not(windows))]
+    assert!(
+      command.starts_with("rm -f $out &&"),
+      "unexpected Unix archive command: {command}"
+    );
   }
 
   #[test]
