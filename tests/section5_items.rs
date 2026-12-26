@@ -247,6 +247,9 @@ fn regenerate_ninja_forwards_quoted_flags() {
 
   let ninja_path = project_dir.join("target/dev/build.ninja");
   let ninja_arg = PathBuf::from(common::norm_path(&ninja_path));
+  #[cfg(windows)]
+  let expected_command = "  command = $self_exe generate --profile \"dev\" --force --pkgconf \"pkg$$conf path\" --features \"foo,bar\" --no-default-features --cc \"cc path\" --cxx \"cxx'tool\"";
+  #[cfg(not(windows))]
   let expected_command = "  command = $self_exe generate --profile 'dev' --force --pkgconf 'pkg$$conf path' --features 'foo,bar' --no-default-features --cc 'cc path' --cxx 'cxx'\\''tool'";
   let ninja = fs::read_to_string(&ninja_path).expect("read build.ninja after initial generate");
   assert!(

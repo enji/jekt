@@ -44,8 +44,48 @@ pub(crate) fn archive_static_command() -> &'static str {
 }
 
 pub(crate) fn quote_ninja_shell_arg(value: &str) -> String {
-  let shell_quoted = format!("'{}'", value.replace('\'', "'\\''"));
-  shell_quoted.replace('$', "$$")
+  #[cfg(windows)]
+  {
+    quote_windows_arg(value)
+  }
+  #[cfg(not(windows))]
+  {
+    let shell_quoted = format!("'{}'", value.replace('\'', "'\\''"));
+    shell_quoted.replace('$', "$$")
+  }
+}
+
+// Windows Ninja invokes rule commands directly via CreateProcess without a POSIX shell, so
+// arguments follow CommandLineToArgvW / MSVCRT double-quoting rules. Single quotes are
+// ordinary characters. `$` is escaped as `$$` for Ninja's own expansion.
+#[cfg(any(windows, test))]
+fn quote_windows_arg(value: &str) -> String {
+  let mut out = String::with_capacity(value.len() + 2);
+  out.push('"');
+  let mut backslashes = 0usize;
+  for ch in value.chars() {
+    if ch == '\\' {
+      backslashes += 1;
+      continue;
+    }
+    if ch == '"' {
+      for _ in 0..(backslashes * 2 + 1) {
+        out.push('\\');
+      }
+      out.push('"');
+    } else {
+      for _ in 0..backslashes {
+        out.push('\\');
+      }
+      out.push(ch);
+    }
+    backslashes = 0;
+  }
+  for _ in 0..(backslashes * 2) {
+    out.push('\\');
+  }
+  out.push('"');
+  out.replace('$', "$$")
 }
 
 pub(crate) fn format_ninja_shell_flags(tokens: &[String]) -> String {
@@ -1203,11 +1243,35 @@ mod tests {
 
   #[test]
   fn quote_ninja_shell_arg_preserves_spaces_and_escapes_specials() {
-    assert_eq!(quote_ninja_shell_arg("plain"), "'plain'");
-    assert_eq!(quote_ninja_shell_arg("two words"), "'two words'");
-    assert_eq!(quote_ninja_shell_arg("a'b"), "'a'\\''b'");
-    assert_eq!(quote_ninja_shell_arg("$HOME"), "'$$HOME'");
-    assert_eq!(quote_ninja_shell_arg("x y$z'q"), "'x y$$z'\\''q'");
+    #[cfg(not(windows))]
+    {
+      assert_eq!(quote_ninja_shell_arg("plain"), "'plain'");
+      assert_eq!(quote_ninja_shell_arg("two words"), "'two words'");
+      assert_eq!(quote_ninja_shell_arg("a'b"), "'a'\\''b'");
+      assert_eq!(quote_ninja_shell_arg("$HOME"), "'$$HOME'");
+      assert_eq!(quote_ninja_shell_arg("x y$z'q"), "'x y$$z'\\''q'");
+    }
+    #[cfg(windows)]
+    {
+      assert_eq!(quote_ninja_shell_arg("plain"), "\"plain\"");
+      assert_eq!(quote_ninja_shell_arg("two words"), "\"two words\"");
+      assert_eq!(quote_ninja_shell_arg("a'b"), "\"a'b\"");
+      assert_eq!(quote_ninja_shell_arg("$HOME"), "\"$$HOME\"");
+      assert_eq!(quote_ninja_shell_arg("x y$z'q"), "\"x y$$z'q\"");
+    }
+  }
+
+  #[test]
+  fn quote_windows_arg_uses_msvcrt_double_quoting_rules() {
+    assert_eq!(quote_windows_arg("plain"), r#""plain""#);
+    assert_eq!(quote_windows_arg("two words"), r#""two words""#);
+    assert_eq!(quote_windows_arg("a'b"), r#""a'b""#);
+    assert_eq!(quote_windows_arg(r#"a"b"#), r#""a\"b""#);
+    assert_eq!(quote_windows_arg(r#"a\"b"#), r#""a\\\"b""#);
+    assert_eq!(quote_windows_arg(r"a\b"), r#""a\b""#);
+    assert_eq!(quote_windows_arg(r"trail\"), r#""trail\\""#);
+    assert_eq!(quote_windows_arg("$HOME"), r#""$$HOME""#);
+    assert_eq!(quote_windows_arg(""), "\"\"");
   }
 
   #[test]
@@ -1225,6 +1289,9 @@ mod tests {
     };
     let project = generate_with_cfg(tmp.path(), &cfg).expect("generate regen test project");
     let ninja = fs::read_to_string(project.ninja_path).expect("read regen build.ninja");
+    #[cfg(windows)]
+    let expected = "command = $self_exe generate --profile \"dev\" --force --pkgconf \"pkg$$conf\" --features \"feat one,two\" --no-default-features --cc \"cc path$$1\" --cxx \"cxx'tool\"";
+    #[cfg(not(windows))]
     let expected = "command = $self_exe generate --profile 'dev' --force --pkgconf 'pkg$$conf' --features 'feat one,two' --no-default-features --cc 'cc path$$1' --cxx 'cxx'\\''tool'";
     assert!(ninja.contains(expected), "missing quoted regen command in:\n{ninja}");
   }
@@ -1232,16 +1299,18 @@ mod tests {
   #[test]
   fn format_ninja_shell_flags_quotes_only_when_needed() {
     let flags = strings(&["-O3", "-Wall", "-I/usr/include", "-I/a b", "-Wl,-rpath,$ORIGIN", "a'b", ""]);
-    assert_eq!(
-      format_ninja_shell_flags(&flags),
-      "-O3 -Wall -I/usr/include '-I/a b' '-Wl,-rpath,$$ORIGIN' 'a'\\''b' ''"
-    );
+    #[cfg(windows)]
+    let expected = "-O3 -Wall -I/usr/include \"-I/a b\" \"-Wl,-rpath,$$ORIGIN\" \"a'b\" \"\"";
+    #[cfg(not(windows))]
+    let expected = "-O3 -Wall -I/usr/include '-I/a b' '-Wl,-rpath,$$ORIGIN' 'a'\\''b' ''";
+    assert_eq!(format_ninja_shell_flags(&flags), expected);
+    let (open, close) = if cfg!(windows) { ('"', '"') } else { ('\'', '\'') };
     for token in [
       "a\"b", "a\\b", "a$b", "a`b", "a;b", "a&b", "a|b", "a<b", "a>b", "a(b", "a)b", "a*b", "a?b", "a#b", "a~b", "a!b",
     ] {
       let formatted = format_ninja_shell_flags(&[token.to_string()]);
       assert!(
-        formatted.starts_with('\'') && formatted.ends_with('\''),
+        formatted.starts_with(open) && formatted.ends_with(close),
         "token {token:?} was not quoted: {formatted}"
       );
     }
