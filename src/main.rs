@@ -10,7 +10,6 @@ mod pkgconf;
 mod qt;
 mod scaffold;
 mod scanner;
-#[allow(dead_code)] // wired into new/init in the following commit
 mod user_config;
 
 use std::collections::{BTreeMap, HashSet};

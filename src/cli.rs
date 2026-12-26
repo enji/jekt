@@ -70,16 +70,6 @@ pub(crate) enum ProjectTemplate {
   Mixed,
 }
 
-impl ProjectTemplate {
-  pub(crate) fn qt_version(self) -> Option<&'static str> {
-    match self {
-      ProjectTemplate::Qt6App | ProjectTemplate::Qt6Lib => Some("6"),
-      ProjectTemplate::Qt5App | ProjectTemplate::Qt5Lib => Some("5"),
-      _ => None,
-    }
-  }
-}
-
 #[derive(Args, Debug, Clone)]
 pub(crate) struct ScaffoldOpts {
   /// Project template to generate
@@ -91,6 +81,15 @@ pub(crate) struct ScaffoldOpts {
   /// C language standard (e.g., c11, c17, c23)
   #[arg(long, default_value = "c17")]
   pub(crate) c_std: String,
+  /// Load user config from <PATH> instead of the default XDG path
+  #[arg(long, conflicts_with = "no_user_config")]
+  pub(crate) config: Option<PathBuf>,
+  /// Ignore user configuration files
+  #[arg(long, conflicts_with = "config")]
+  pub(crate) no_user_config: bool,
+  /// Override [new].test_framework for this scaffold run
+  #[arg(long)]
+  pub(crate) test_framework: Option<String>,
 }
 
 impl ScaffoldOpts {
@@ -394,6 +393,7 @@ impl From<&CommonBuildOpts> for ResolvedBuildConfig {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use std::path::Path;
 
   #[test]
   fn pkg_query_pkgconf_flag_stays_optional_for_manifest_fallback() {
@@ -446,5 +446,34 @@ mod tests {
     assert!(args.lock.locked);
     assert!(!args.lock.update_lock);
     assert!(Cli::try_parse_from(["jekt", "install", "--locked", "--update-lock"]).is_err());
+  }
+
+  #[test]
+  fn scaffold_config_and_framework_flags_parse() {
+    let cli = Cli::parse_from([
+      "jekt",
+      "new",
+      "app",
+      "--config",
+      "/tmp/config.toml",
+      "--test-framework",
+      "doctest",
+    ]);
+    let Commands::New(args) = cli.command else {
+      panic!("expected new command");
+    };
+    assert_eq!(args.scaffold.config.as_deref(), Some(Path::new("/tmp/config.toml")));
+    assert!(!args.scaffold.no_user_config);
+    assert_eq!(args.scaffold.test_framework.as_deref(), Some("doctest"));
+
+    let cli = Cli::parse_from(["jekt", "init", "--no-user-config"]);
+    let Commands::Init(args) = cli.command else {
+      panic!("expected init command");
+    };
+    assert!(args.scaffold.no_user_config);
+    assert!(args.scaffold.config.is_none());
+
+    assert!(Cli::try_parse_from(["jekt", "new", "app", "--config", "a.toml", "--no-user-config"]).is_err());
+    assert!(Cli::try_parse_from(["jekt", "init", "--no-user-config", "--config", "a.toml"]).is_err());
   }
 }

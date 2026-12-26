@@ -34,6 +34,8 @@ impl Drop for TempDir {
 fn jekt(cwd: &Path) -> Command {
   let mut cmd = Command::new(env!("CARGO_BIN_EXE_jekt"));
   cmd.current_dir(cwd);
+  let isolated_xdg = std::env::temp_dir().join(format!("jekt-scaffold-no-xdg-{}", std::process::id()));
+  cmd.env("XDG_CONFIG_HOME", isolated_xdg);
   cmd
 }
 
