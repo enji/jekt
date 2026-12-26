@@ -205,7 +205,7 @@ pub(crate) struct PkgAddArgs {
   /// Mark the dependency optional
   #[arg(long, conflicts_with = "path")]
   pub(crate) optional: bool,
-  /// Path or name of the pkgconf executable
+  /// Path or name of the pkgconf executable (falls back to [toolchain].pkgconf, then pkgconf)
   #[arg(long)]
   pub(crate) pkgconf: Option<String>,
   /// Additional pkgconf search path (repeatable)
@@ -240,7 +240,7 @@ pub(crate) struct PkgRemoveArgs {
 
 #[derive(Args, Debug, Clone)]
 pub(crate) struct PkgListArgs {
-  /// Path or name of the pkgconf executable
+  /// Path or name of the pkgconf executable (falls back to [toolchain].pkgconf, then pkgconf)
   #[arg(long)]
   pub(crate) pkgconf: Option<String>,
   /// Additional pkgconf search path (repeatable)
@@ -255,7 +255,7 @@ pub(crate) struct PkgListArgs {
 pub(crate) struct PkgSearchArgs {
   /// Case-insensitive name/description substring to search for
   pub(crate) query: String,
-  /// Path or name of the pkgconf executable
+  /// Path or name of the pkgconf executable (falls back to [toolchain].pkgconf, then pkgconf)
   #[arg(long)]
   pub(crate) pkgconf: Option<String>,
   /// Additional pkgconf search path (repeatable)
@@ -270,7 +270,7 @@ pub(crate) struct PkgSearchArgs {
 pub(crate) struct PkgInfoArgs {
   /// Package name to inspect
   pub(crate) name: String,
-  /// Path or name of the pkgconf executable
+  /// Path or name of the pkgconf executable (falls back to [toolchain].pkgconf, then pkgconf)
   #[arg(long)]
   pub(crate) pkgconf: Option<String>,
   /// Additional pkgconf search path (repeatable)
@@ -380,5 +380,31 @@ impl ResolvedBuildConfig {
 impl From<&CommonBuildOpts> for ResolvedBuildConfig {
   fn from(opts: &CommonBuildOpts) -> Self {
     Self::from_opts_with_default_profile(opts, "dev")
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn pkg_query_pkgconf_flag_stays_optional_for_manifest_fallback() {
+    let cli = Cli::parse_from(["jekt", "pkg-list"]);
+    let Commands::PkgList(args) = cli.command else {
+      panic!("expected pkg-list command");
+    };
+    assert!(
+      args.pkgconf.is_none(),
+      "pkg-list --pkgconf must stay optional so [toolchain].pkgconf can apply"
+    );
+
+    let cli = Cli::parse_from(["jekt", "pkg-add", "zlib"]);
+    let Commands::PkgAdd(args) = cli.command else {
+      panic!("expected pkg-add command");
+    };
+    assert!(
+      args.pkgconf.is_none(),
+      "pkg-add --pkgconf must stay optional so [toolchain].pkgconf can apply"
+    );
   }
 }

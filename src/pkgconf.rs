@@ -80,7 +80,7 @@ fn format_pkgconf_failure(action: &str, targets: &[String], output: &std::proces
     return format!("{action} failed for '{joined}' (exit status {status}): {detail}");
   }
   let hint = if targets.iter().any(|target| target.len() == 1) {
-    " (hint: some pkgconf versions such as 2.5.x silently reject 1-character module names; try a name with 2+ characters)"
+    " (hint: some pkgconf versions silently reject 1-character module names; try a name with 2+ characters)"
   } else {
     ""
   };
@@ -891,8 +891,7 @@ mod tests {
       stdout: Vec::new(),
       stderr: Vec::new(),
     };
-    let hint =
-      "(hint: some pkgconf versions such as 2.5.x silently reject 1-character module names; try a name with 2+ characters)";
+    let hint = "(hint: some pkgconf versions silently reject 1-character module names; try a name with 2+ characters)";
     let single = format_pkgconf_failure("pkgconf --cflags", &["c".to_string()], &empty);
     assert_eq!(
       single,

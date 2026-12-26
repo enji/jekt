@@ -22,13 +22,13 @@ Initial public release of **Jekt**, a Rust-based Ninja build generator and CLI f
   - Tool lookup via `Qt{major}Core` variables (`libexecdir`, `host_bins`, `bindir`) before falling back to `PATH`.
   - `.ui` / `uic`: `qt_uic_<prefix>` generates `ui_<stem>.h` under `qt/ui/`, adds `-I<qt/ui>`, and wires order-only `|| ui_*.h` dependencies.
   - `.qrc` / `rcc`: `qt_rcc_<prefix>` generates `qt/rcc/qrc_<flat_id>.cc` and compiles it to `obj/<package>/qt_rcc/qrc_<flat_id>.o` (passed verbatim to `rcc`, with no `.qml` scanning or processing).
-- **Diagnostics:** Helpful hint when `pkgconf` exits non-zero with empty output for a 1-character module name (observed on `pkgconf 2.5.x`).
-- **CI & docs:** GitHub Actions Ubuntu workflows for Qt 5 (`ci`) and Qt 6 Widgets (`qt6-widgets`), plus bilingual mdBook documentation under `docs/en` and `docs/ja`.
+- **Diagnostics:** Helpful hint when `pkgconf` exits non-zero with empty output for a 1-character module name (observed with some versions of `pkgconf`).
+- **CI & docs:** GitHub Actions Ubuntu workflows for Qt 5 (`ci`) and Qt 6 Widgets (`qt6-widgets`), plus an English-only mdBook-ready manual under `docs/`.
 
 ### Verified Environments
 
 - **Arch Linux (x86_64):** 54 unit + 74 integration tests passing (Qt 5.15.19 and Qt 6.12.1 via `/usr/lib/qt6`), `cargo fmt --check` (zero warnings), `cargo clippy --all-targets --locked -- -D warnings`, and end-to-end dogfooding on an existing C++23 header-only library.
-- **Debian stable (`debian:stable-slim`, rootless Podman, `:ro` + offline):** Qt 5.15.15 (full 127-test suite verified prior to adding Qt 6 packages) and Qt 6.8.2 (`tests/qt6_widgets.rs` offscreen test passing via `/usr/lib/qt6/libexec`).
+- **Debian stable (`debian:stable-slim`, rootless Podman, `:ro` + offline):** Qt 5.15.15 and Qt 6.8.2 side by side; the full test suite (54 unit + 74 integration at the time of verification) and `cargo clippy --all-targets --locked -- -D warnings` pass.
 - **Ubuntu 26.04.1 (GitHub Actions):** Qt 5 job verified passing (`pkgconf 2.5.1-4`). The `qt6-widgets` CI job is configured and awaiting confirmation of its first live run.
 
 ### Known Limitations
