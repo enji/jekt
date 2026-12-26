@@ -54,8 +54,14 @@ pub(crate) enum ProjectTemplate {
   Lib,
   /// Header-only C++ library
   HeaderOnly,
-  /// Qt Widgets C++ desktop application
-  Qt,
+  /// Qt 6 Widgets C++ desktop application
+  Qt6App,
+  /// Qt 6 Widgets C++ static library with pkg-config (.pc) export
+  Qt6Lib,
+  /// Qt 5 Widgets C++ desktop application
+  Qt5App,
+  /// Qt 5 Widgets C++ static library with pkg-config (.pc) export
+  Qt5Lib,
   /// Pure C executable application
   CBin,
   /// Pure C library with pkg-config (.pc) export
@@ -64,23 +70,21 @@ pub(crate) enum ProjectTemplate {
   Mixed,
 }
 
+impl ProjectTemplate {
+  pub(crate) fn qt_version(self) -> Option<&'static str> {
+    match self {
+      ProjectTemplate::Qt6App | ProjectTemplate::Qt6Lib => Some("6"),
+      ProjectTemplate::Qt5App | ProjectTemplate::Qt5Lib => Some("5"),
+      _ => None,
+    }
+  }
+}
+
 #[derive(Args, Debug, Clone)]
 pub(crate) struct ScaffoldOpts {
   /// Project template to generate
   #[arg(short, long, value_enum)]
   pub(crate) template: Option<ProjectTemplate>,
-  /// Shortcut for creating a library project
-  #[arg(long, conflicts_with = "header_only")]
-  pub(crate) lib: bool,
-  /// Shortcut for creating a header-only C++ library project
-  #[arg(long, conflicts_with = "lib")]
-  pub(crate) header_only: bool,
-  /// Enable Qt Widgets configuration
-  #[arg(long)]
-  pub(crate) qt: bool,
-  /// Shortcut for creating a pure C project
-  #[arg(long)]
-  pub(crate) c: bool,
   /// C++ language standard (e.g., c++20, c++23)
   #[arg(long, default_value = "c++23")]
   pub(crate) std: String,
@@ -91,22 +95,7 @@ pub(crate) struct ScaffoldOpts {
 
 impl ScaffoldOpts {
   pub(crate) fn resolve_template(&self) -> ProjectTemplate {
-    if let Some(tpl) = self.template {
-      return tpl;
-    }
-    if self.header_only {
-      ProjectTemplate::HeaderOnly
-    } else if self.lib && self.c {
-      ProjectTemplate::CLib
-    } else if self.lib {
-      ProjectTemplate::Lib
-    } else if self.c {
-      ProjectTemplate::CBin
-    } else if self.qt {
-      ProjectTemplate::Qt
-    } else {
-      ProjectTemplate::Bin
-    }
+    self.template.unwrap_or(ProjectTemplate::Bin)
   }
 }
 

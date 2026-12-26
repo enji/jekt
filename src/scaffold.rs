@@ -82,7 +82,7 @@ pub(crate) fn populate_project_files(
   overwrite: bool,
 ) -> Result<(), String> {
   let template = opts.resolve_template();
-  let enable_qt = opts.qt || template == ProjectTemplate::Qt;
+  let qt_version = template.qt_version();
   let ident = sanitize_ident(pkg_name);
   let upper_guard = ident.to_ascii_uppercase();
 
@@ -117,7 +117,7 @@ pub(crate) fn populate_project_files(
         String::new(),
       ]);
     }
-    ProjectTemplate::Lib | ProjectTemplate::CLib => {
+    ProjectTemplate::Lib | ProjectTemplate::CLib | ProjectTemplate::Qt6Lib | ProjectTemplate::Qt5Lib => {
       manifest_lines.extend([
         "[lib]".to_string(),
         "kind = \"static\"".to_string(),
@@ -128,11 +128,11 @@ pub(crate) fn populate_project_files(
     _ => {}
   }
 
-  if enable_qt {
+  if let Some(qt_version) = qt_version {
     manifest_lines.extend([
       "[qt]".to_string(),
       "enabled = true".to_string(),
-      "version = \"6\"".to_string(),
+      format!("version = \"{qt_version}\""),
       "modules = [\"Widgets\", \"Gui\", \"Core\"]".to_string(),
       String::new(),
     ]);
@@ -209,7 +209,7 @@ pub(crate) fn populate_project_files(
       );
       write_scaffold_file(&tests_dir.join("basic_test.cc"), &test_cc, overwrite)?;
     }
-    ProjectTemplate::Qt => {
+    ProjectTemplate::Qt6App | ProjectTemplate::Qt5App => {
       let win_hh = format!(
         "#pragma once\n\n#include <QMainWindow>\n\nnamespace {ident} {{\n\nclass MainWindow : public QMainWindow {{\n    Q_OBJECT\n\npublic:\n    explicit MainWindow(QWidget* parent = nullptr);\n    ~MainWindow() override = default;\n}};\n\n}}  // namespace {ident}\n"
       );
@@ -224,6 +224,27 @@ pub(crate) fn populate_project_files(
         "#include \"{pkg_name}/main_window.hh\"\n\n#include <QApplication>\n\nint main(int argc, char* argv[]) {{\n    QApplication app(argc, argv);\n    {ident}::MainWindow window;\n    window.show();\n    return app.exec();\n}}\n"
       );
       write_scaffold_file(&src_dir.join("main.cc"), &main_cc, overwrite)?;
+    }
+    ProjectTemplate::Qt6Lib | ProjectTemplate::Qt5Lib => {
+      let header_hh = format!(
+        "#pragma once\n\n#include <QObject>\n\nnamespace {ident} {{\n\nclass Counter : public QObject {{\n    Q_OBJECT\n\npublic:\n    explicit Counter(QObject* parent = nullptr);\n    int value() const;\n    void increment();\n\nsignals:\n    void valueChanged(int value);\n\nprivate:\n    int value_ = 0;\n}};\n\n}}  // namespace {ident}\n"
+      );
+      write_scaffold_file(&inc_pkg_dir.join(format!("{pkg_name}.hh")), &header_hh, overwrite)?;
+
+      let lib_cc = format!(
+        "#include \"{pkg_name}/{pkg_name}.hh\"\n\nnamespace {ident} {{\n\nCounter::Counter(QObject* parent) : QObject(parent) {{}}\n\nint Counter::value() const {{\n    return value_;\n}}\n\nvoid Counter::increment() {{\n    ++value_;\n    emit valueChanged(value_);\n}}\n\n}}  // namespace {ident}\n"
+      );
+      write_scaffold_file(&src_dir.join("lib.cc"), &lib_cc, overwrite)?;
+
+      let example_cc = format!(
+        "#include \"{pkg_name}/{pkg_name}.hh\"\n\n#include <QCoreApplication>\n#include <iostream>\n\nint main(int argc, char* argv[]) {{\n    QCoreApplication app(argc, argv);\n    {ident}::Counter counter;\n    QObject::connect(&counter, &{ident}::Counter::valueChanged, [](int value) {{\n        std::cout << \"valueChanged: \" << value << '\\n';\n    }});\n    counter.increment();\n    std::cout << \"counter = \" << counter.value() << '\\n';\n    return counter.value() == 1 ? 0 : 1;\n}}\n"
+      );
+      write_scaffold_file(&examples_dir.join("basic.cc"), &example_cc, overwrite)?;
+
+      let test_cc = format!(
+        "#include \"{pkg_name}/{pkg_name}.hh\"\n\n#include <cassert>\n\nint main() {{\n    {ident}::Counter counter;\n    int seen = 0;\n    QObject::connect(&counter, &{ident}::Counter::valueChanged, [&seen](int value) {{ seen = value; }});\n    counter.increment();\n    assert(counter.value() == 1);\n    assert(seen == 1);\n    return 0;\n}}\n"
+      );
+      write_scaffold_file(&tests_dir.join("basic_test.cc"), &test_cc, overwrite)?;
     }
     ProjectTemplate::CBin => {
       let header_h = format!(
@@ -304,7 +325,10 @@ pub(crate) fn populate_project_files(
     ProjectTemplate::Bin => "C++ binary (application)",
     ProjectTemplate::Lib => "C++ library",
     ProjectTemplate::HeaderOnly => "header-only C++ library",
-    ProjectTemplate::Qt => "Qt Widgets C++ application",
+    ProjectTemplate::Qt6App => "Qt 6 Widgets C++ application",
+    ProjectTemplate::Qt6Lib => "Qt 6 Widgets C++ library",
+    ProjectTemplate::Qt5App => "Qt 5 Widgets C++ application",
+    ProjectTemplate::Qt5Lib => "Qt 5 Widgets C++ library",
     ProjectTemplate::CBin => "C binary (application)",
     ProjectTemplate::CLib => "C library",
     ProjectTemplate::Mixed => "hybrid C/C++ application",
