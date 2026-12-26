@@ -61,6 +61,22 @@ fn skip(test: &str, reason: &str) {
   println!("SKIP {test}: {reason}");
 }
 
+#[cfg(windows)]
+fn clang_supports_gnu_toolchain() -> bool {
+  Command::new("clang++")
+    .arg("-dumpmachine")
+    .output()
+    .ok()
+    .filter(|output| output.status.success())
+    .map(|output| String::from_utf8_lossy(&output.stdout).to_ascii_lowercase().contains("gnu"))
+    .unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+fn clang_supports_gnu_toolchain() -> bool {
+  true
+}
+
 fn jekt(cwd: &Path) -> Command {
   let mut cmd = Command::new(env!("CARGO_BIN_EXE_jekt"));
   cmd.current_dir(cwd);
@@ -496,6 +512,10 @@ fn clang_thin_lto_live_build_and_ar_selection() {
     .collect();
   if !missing.is_empty() {
     println!("SKIP: {test_name} - missing required tools: {}", missing.join(", "));
+    return;
+  }
+  if !clang_supports_gnu_toolchain() {
+    skip(test_name, "clang++ does not target the GNU toolchain on this platform");
     return;
   }
 
