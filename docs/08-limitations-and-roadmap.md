@@ -5,7 +5,7 @@ Current verification status, known limitations for `v0.1.0`, and candidate direc
 ## Verification Status (`v0.1.0`)
 
 - **Arch Linux:** Local development environment with Qt 5.15.19 and Qt 6.12.1 (via `/usr/lib/qt6`). Current test suite: 63 unit + 85 integration = 148 tests passing. End-to-end dogfooding passed on a header-only C++23 project (`sprite-engine`: `generate`, `build`, `test`, `install`, `.pc` export, and `uninstall`).
-- **Debian stable (`debian:stable-slim`, rootless Podman, read-only + offline):** Qt 5.15.15 only — the 127-test suite was verified before Qt 6 packages were added. With Qt 6.8.2 installed, `tests/qt6_widgets.rs` passes offscreen via `/usr/lib/qt6/libexec`; a full test-suite rerun with both Qt versions has not been recorded.
+- **Debian stable (`debian:stable-slim`, rootless Podman, `:ro` + `--network none`):** Qt 5.15.15 and Qt 6.8.2 side by side (`pkgconf 1.8.1`, `rustc 1.101.0`, `/usr/lib/qt6/libexec`). Full 148-test suite (63 unit + 85 integration) and `cargo clippy --all-targets --locked -- -D warnings` pass on `6a95628`; `tests/qt6_widgets.rs` and `tests/qt_inline_moc.rs` pass offscreen with no `SKIP`.
 - **GitHub Actions CI:** Ubuntu Qt 5 CI passes (`pkgconf 2.5.1-4`); a dedicated Ubuntu `qt6-widgets` job is configured in `.github/workflows/ci.yml` and its first live run is pending.
 
 ## Qt Widgets and MOC Limitations

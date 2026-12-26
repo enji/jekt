@@ -28,7 +28,7 @@ Initial public release of **Jekt**, a Rust-based Ninja build generator and CLI f
 ### Verified Environments
 
 - **Arch Linux (x86_64):** 63 unit + 85 integration tests passing (Qt 5.15.19 and Qt 6.12.1 via `/usr/lib/qt6`), `cargo fmt --check` (zero warnings), `cargo clippy --all-targets --locked -- -D warnings`, and end-to-end dogfooding on an existing C++23 header-only library.
-- **Debian stable (`debian:stable-slim`, rootless Podman, `:ro` + offline):** Qt 5.15.15 (127-test suite verified before Qt 6 packages were added) and Qt 6.8.2 (`tests/qt6_widgets.rs` offscreen test passing via `/usr/lib/qt6/libexec`).
+- **Debian stable (`debian:stable-slim`, rootless Podman, `:ro` + `--network none`):** Qt 5.15.15 and Qt 6.8.2 side by side (`pkgconf 1.8.1`, `rustc 1.101.0`, `/usr/lib/qt6/libexec`); full 148-test suite (63 unit + 85 integration) and `cargo clippy --all-targets --locked -- -D warnings` passing (verified on `6a95628`, including `tests/qt6_widgets.rs` and `tests/qt_inline_moc.rs` offscreen with no `SKIP`).
 - **Ubuntu 26.04.1 (GitHub Actions):** Qt 5 job verified passing (`pkgconf 2.5.1-4`). The `qt6-widgets` CI job is configured and awaiting confirmation of its first live run.
 
 ### Fixed
