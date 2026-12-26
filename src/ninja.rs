@@ -316,6 +316,10 @@ pub(crate) fn generate_project_inner(
   let has_lib = has_explicit_lib || has_lib_entry;
   let lib_kind = if has_lib { lib_cfg.kind.as_str() } else { "none" };
 
+  if cfg!(windows) && lib_kind == "shared" {
+    return Err("[lib] kind = \"shared\" is not supported on Windows in v0.2.0".to_string());
+  }
+
   let bin_cfgs = resolve_bin_targets(&project_dir, &manifest, &files);
 
   let bin_entry_set: HashSet<PathBuf> =
@@ -384,7 +388,7 @@ pub(crate) fn generate_project_inner(
     common_compile_flags.push("-g".to_string());
   }
   let qt_pic = qt_tools.is_some() && !cfg!(windows);
-  let pic_required = lib_kind == "shared" || qt_pic;
+  let pic_required = !cfg!(windows) && (lib_kind == "shared" || qt_pic);
   if pic_required {
     common_compile_flags.push("-fPIC".to_string());
   }
@@ -423,7 +427,7 @@ pub(crate) fn generate_project_inner(
   if prof.strip {
     ldflags.push("-Wl,--strip-all".to_string());
   }
-  if prof.rpath {
+  if prof.rpath && !cfg!(windows) {
     ldflags.push("-Wl,-rpath,$ORIGIN".to_string());
   }
   ldflags.extend(build_cfg.ldflags.clone());
@@ -703,7 +707,7 @@ pub(crate) fn generate_project_inner(
   for b in &bin_cfgs {
     let b_src = project_dir.join(&b.path);
     let b_obj = obj_dir.join(Path::new(&b.path).with_extension("o"));
-    let b_out = target_dir.join(&b.name);
+    let b_out = target_dir.join(crate::scanner::exe_filename(&b.name));
     let crule = compile_rule_for(&b_src);
     let bin_uses_cxx = shared_has_cxx || is_cpp_file(&b_src);
     let b_src_key = fs::canonicalize(&b_src).unwrap_or_else(|_| b_src.clone());

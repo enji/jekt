@@ -7,7 +7,7 @@ use walkdir::WalkDir;
 use crate::cli::{InstallArgs, ResolvedBuildConfig, UninstallArgs};
 use crate::manifest::{BinConfig, DepSpec, Manifest, effective_export_pc, load_manifest};
 use crate::pkgconf::write_install_pc_file;
-use crate::scanner::{ProjectFiles, is_path_excluded, resolve_bin_targets, scan_project_files};
+use crate::scanner::{ProjectFiles, exe_filename, is_path_excluded, resolve_bin_targets, scan_project_files};
 
 pub(crate) fn resolve_install_prefix(
   cli_prefix: Option<&Path>,
@@ -70,7 +70,10 @@ pub(crate) fn is_dir_in_path(dir: &Path, path_var: Option<&OsStr>) -> bool {
 pub(crate) fn plan_binary_installs(target_dir: &Path, bins: &[BinConfig], stage_prefix: &Path) -> Vec<(PathBuf, PathBuf)> {
   bins
     .iter()
-    .map(|bin| (target_dir.join(&bin.name), stage_prefix.join("bin").join(&bin.name)))
+    .map(|bin| {
+      let file_name = exe_filename(&bin.name);
+      (target_dir.join(&file_name), stage_prefix.join("bin").join(&file_name))
+    })
     .collect()
 }
 
@@ -186,6 +189,9 @@ fn plan_install_targets(
   let lib_cfg = manifest.lib.clone().unwrap_or_default();
   let lib_base_name = lib_cfg.name.as_deref().unwrap_or(&manifest.package.name).to_string();
   let lib_kind = if has_lib { lib_cfg.kind.clone() } else { "none".to_string() };
+  if cfg!(windows) && lib_kind == "shared" {
+    return Err("[lib] kind = \"shared\" is not supported on Windows in v0.2.0".to_string());
+  }
   let include_exists = root_dir.join("include").exists();
   let bin_plan = plan_binary_installs(target_dir, &selected_bins, stage_prefix);
   let lib_plan = if !bin_filter_active && has_lib {

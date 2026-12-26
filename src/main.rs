@@ -24,7 +24,8 @@ use crate::manifest::{load_manifest, read_manifest_excludes};
 use crate::ninja::{generate_project, sync_compile_commands};
 use crate::scaffold::{scaffold_init_project, scaffold_new_project};
 use crate::scanner::{
-  compute_state_fingerprint, resolve_bin_targets, resolve_example_targets, resolve_test_targets, scan_project_files,
+  compute_state_fingerprint, exe_filename, resolve_bin_targets, resolve_example_targets, resolve_test_targets,
+  scan_project_files,
 };
 
 fn format_missing_example_error(wanted: &str, available: &[(String, PathBuf)]) -> String {
@@ -232,9 +233,10 @@ fn run() -> Result<(), String> {
         .collect()
     };
     let test_targets: Vec<PathBuf> = if let Some(ref wanted) = test_args.test {
+      let wanted_name = exe_filename(wanted);
       let matching: Vec<PathBuf> = all_test_targets
         .iter()
-        .filter(|path| path.file_name().and_then(|name| name.to_str()) == Some(wanted.as_str()))
+        .filter(|path| path.file_name().and_then(|name| name.to_str()) == Some(wanted_name.as_str()))
         .cloned()
         .collect();
       if matching.is_empty() {
@@ -278,7 +280,7 @@ fn run() -> Result<(), String> {
         resolve_bin_targets(&root_dir, &manifest, &files)
           .into_iter()
           .map(|bin| {
-            let path = target_dir.join(&bin.name);
+            let path = target_dir.join(exe_filename(&bin.name));
             (bin.name, path)
           })
           .collect()
@@ -335,7 +337,7 @@ fn run() -> Result<(), String> {
         resolve_bin_targets(&root_dir, &manifest, &files)
           .into_iter()
           .find(|bin| &bin.name == wanted_bin)
-          .map(|bin| target_dir.join(&bin.name))
+          .map(|bin| target_dir.join(exe_filename(&bin.name)))
       };
       let Some(bin_path) = bin_path else {
         return Err(format!("Binary target '{wanted_bin}' not found"));
@@ -379,7 +381,7 @@ fn run() -> Result<(), String> {
         let bin_list: Vec<(String, PathBuf)> = resolve_bin_targets(&root_dir, &manifest, &files)
           .into_iter()
           .map(|b| {
-            let path = target_dir.join(&b.name);
+            let path = target_dir.join(exe_filename(&b.name));
             (b.name, path)
           })
           .collect();

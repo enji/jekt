@@ -14,6 +14,15 @@ pub(crate) const CPP_EXTS: &[&str] = &["cpp", "cc", "cxx", "c++", "C"];
 pub(crate) const SOURCE_EXTS: &[&str] = &["c", "cpp", "cc", "cxx", "c++", "C"];
 pub(crate) const HDR_EXTS: &[&str] = &["hpp", "hh", "hxx", "h++", "H", "h"];
 
+pub(crate) fn exe_filename(name: &str) -> String {
+  let suffix = std::env::consts::EXE_SUFFIX;
+  if suffix.is_empty() || name.ends_with(suffix) {
+    name.to_string()
+  } else {
+    format!("{name}{suffix}")
+  }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct ProjectFiles {
   pub(crate) src_sources: Vec<PathBuf>,                        // src/**/*.{c,cc,cpp,cxx,...}
@@ -157,7 +166,7 @@ pub(crate) fn discover_example_targets(
   found
     .into_iter()
     .map(|(name, src_path)| {
-      let out_bin = target_dir.join("examples").join(&name);
+      let out_bin = target_dir.join("examples").join(exe_filename(&name));
       (name, src_path, out_bin)
     })
     .collect()
@@ -336,7 +345,7 @@ pub(crate) fn resolve_example_targets(
   if let Some(ref explicit_examples) = manifest.example {
     for ex in explicit_examples {
       let ex_src = project_dir.join(&ex.path);
-      let ex_out = target_dir.join("examples").join(&ex.name);
+      let ex_out = target_dir.join("examples").join(exe_filename(&ex.name));
       example_entries.insert(ex.name.clone(), (ex_src, ex_out));
     }
   }
@@ -352,13 +361,13 @@ pub(crate) fn resolve_test_targets(
   let mut test_entries: BTreeMap<String, (PathBuf, PathBuf)> = BTreeMap::new();
   for t_src in &files.test_sources {
     let stem = t_src.file_stem().and_then(|s| s.to_str()).unwrap_or("test").to_string();
-    let t_out = target_dir.join("tests").join(&stem);
+    let t_out = target_dir.join("tests").join(exe_filename(&stem));
     test_entries.insert(stem, (t_src.clone(), t_out));
   }
   if let Some(ref explicit_tests) = manifest.test {
     for t in explicit_tests {
       let t_src = project_dir.join(&t.path);
-      let t_out = target_dir.join("tests").join(&t.name);
+      let t_out = target_dir.join("tests").join(exe_filename(&t.name));
       test_entries.insert(t.name.clone(), (t_src, t_out));
     }
   }
@@ -705,5 +714,13 @@ mod tests {
     assert_eq!(fingerprint(), with_macro);
     write_file(&header, "class W {};\n");
     assert_eq!(fingerprint(), initial);
+  }
+
+  #[test]
+  fn exe_filename_appends_platform_suffix_once() {
+    let suffix = std::env::consts::EXE_SUFFIX;
+    let bare = exe_filename("tool");
+    assert_eq!(bare, format!("tool{suffix}"));
+    assert_eq!(exe_filename(&bare), bare);
   }
 }
