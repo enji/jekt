@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod common;
-use common::exe_name;
+use common::{exe_name, norm_path};
 
 static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
 
@@ -68,7 +68,8 @@ fn jekt(cwd: &Path) -> Command {
 
 fn jekt_with_paths(cwd: &Path, pc_dir: &Path) -> Command {
   let mut cmd = jekt(cwd);
-  cmd.env("PKG_CONFIG_PATH", pc_dir).env("PKG_CONFIG_LIBDIR", pc_dir);
+  let pc_dir = norm_path(pc_dir);
+  cmd.env("PKG_CONFIG_PATH", &pc_dir).env("PKG_CONFIG_LIBDIR", &pc_dir);
   cmd
 }
 

@@ -38,9 +38,17 @@ pub(crate) fn resolve_pkgconf_bin(explicit: Option<&str>, cwd: &Path) -> String 
 }
 
 fn pkgconf_command(bin: &str, with_paths: &[PathBuf]) -> Result<Command, String> {
-  let mut dirs: Vec<PathBuf> = with_paths.iter().filter(|path| !path.as_os_str().is_empty()).cloned().collect();
+  let mut dirs: Vec<PathBuf> = with_paths
+    .iter()
+    .filter(|path| !path.as_os_str().is_empty())
+    .map(|path| normalize_pkg_config_dir(path))
+    .collect();
   if let Some(existing) = env::var_os("PKG_CONFIG_PATH") {
-    dirs.extend(env::split_paths(&existing).filter(|path| !path.as_os_str().is_empty()));
+    dirs.extend(
+      env::split_paths(&existing)
+        .filter(|path| !path.as_os_str().is_empty())
+        .map(|path| normalize_pkg_config_dir(&path)),
+    );
   }
   let mut command = Command::new(bin);
   if !dirs.is_empty() {
@@ -492,13 +500,24 @@ impl PkgConfResolver {
 }
 
 pub(crate) fn join_pkg_config_path(extra_dirs: &[PathBuf], existing: Option<&std::ffi::OsStr>) -> String {
-  let mut dirs: Vec<PathBuf> = extra_dirs.iter().filter(|path| !path.as_os_str().is_empty()).cloned().collect();
+  let mut dirs: Vec<PathBuf> = extra_dirs
+    .iter()
+    .filter(|path| !path.as_os_str().is_empty())
+    .map(|path| normalize_pkg_config_dir(path))
+    .collect();
   if let Some(existing) = existing {
-    dirs.extend(env::split_paths(existing).filter(|path| !path.as_os_str().is_empty()));
+    dirs.extend(
+      env::split_paths(existing)
+        .filter(|path| !path.as_os_str().is_empty())
+        .map(|path| normalize_pkg_config_dir(&path)),
+    );
   }
   match env::join_paths(&dirs) {
     Ok(joined) => joined.to_string_lossy().into_owned(),
-    Err(_) => dirs.iter().map(|path| path.display().to_string()).collect::<Vec<_>>().join(":"),
+    Err(_) => {
+      let sep = if cfg!(windows) { ";" } else { ":" };
+      dirs.iter().map(|path| path.display().to_string()).collect::<Vec<_>>().join(sep)
+    }
   }
 }
 
@@ -585,7 +604,11 @@ fn render_pc_contents(
 }
 
 pub(crate) fn normalize_pc_path(path: &Path) -> String {
-  path.display().to_string().replace('\\', "/")
+  crate::ninja::normalize_path_text(&path.display().to_string())
+}
+
+fn normalize_pkg_config_dir(path: &Path) -> PathBuf {
+  PathBuf::from(normalize_pc_path(path))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -816,6 +839,10 @@ mod tests {
   fn normalize_pc_path_uses_forward_slashes() {
     assert_eq!(
       normalize_pc_path(Path::new("C:\\msys64\\ucrt64\\include")),
+      "C:/msys64/ucrt64/include"
+    );
+    assert_eq!(
+      normalize_pc_path(Path::new(r"\\?\C:\msys64\ucrt64\include")),
       "C:/msys64/ucrt64/include"
     );
     assert_eq!(normalize_pc_path(Path::new("/usr/include")), "/usr/include");

@@ -339,7 +339,7 @@ fn install_static_lib_bin_headers_and_pc() {
 
   let query = Command::new(&pkgconf)
     .args(["--cflags", "--libs", "instlib"])
-    .env("PKG_CONFIG_PATH", prefix.join("lib/pkgconfig"))
+    .env("PKG_CONFIG_PATH", norm_path(&prefix.join("lib/pkgconfig")))
     .output()
     .expect("query installed .pc with pkgconf");
   assert_success("pkgconf query installed .pc", &query);
