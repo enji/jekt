@@ -18,8 +18,23 @@ pub(crate) fn link_rule_for(uses_cxx: bool) -> &'static str {
   if uses_cxx { "link_cxx" } else { "link_c" }
 }
 
+pub(crate) fn normalize_path_text(raw: &str) -> String {
+  let stripped = if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+    format!("//{rest}")
+  } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+    rest.to_string()
+  } else {
+    raw.to_string()
+  };
+  stripped.replace('\\', "/")
+}
+
+pub(crate) fn normalize_path(path: &Path) -> String {
+  normalize_path_text(&path.display().to_string())
+}
+
 pub(crate) fn escape_ninja(s: &str) -> String {
-  s.replace('$', "$$").replace(' ', "$ ")
+  normalize_path_text(s).replace('$', "$$").replace(':', "$:").replace(' ', "$ ")
 }
 
 pub(crate) fn quote_ninja_shell_arg(value: &str) -> String {
@@ -160,6 +175,7 @@ pub(crate) fn generate_project_inner(
 ) -> Result<GeneratedProject, String> {
   let project_dir = fs::canonicalize(project_dir)
     .map_err(|e| format!("Failed to resolve project directory ({}): {e}", project_dir.display()))?;
+  let project_dir = PathBuf::from(normalize_path(&project_dir));
   let toml_path = project_dir.join("Jekt.toml");
   let toml_raw = fs::read_to_string(&toml_path).map_err(|e| format!("Failed to read Jekt.toml: {e}"))?;
   let manifest: Manifest = toml::from_str(&toml_raw).map_err(|e| format!("Failed to parse Jekt.toml: {e}"))?;
@@ -458,19 +474,19 @@ pub(crate) fn generate_project_inner(
   let mut includes = Vec::new();
   let inc_dir = project_dir.join("include");
   if inc_dir.exists() {
-    includes.push(format!("-I{}", inc_dir.display()));
+    includes.push(format!("-I{}", normalize_path(&inc_dir)));
   }
   let src_dir = project_dir.join("src");
   if src_dir.exists() {
-    includes.push(format!("-I{}", src_dir.display()));
+    includes.push(format!("-I{}", normalize_path(&src_dir)));
   }
   for extra_inc in &build_cfg.include_dirs {
     let p = project_dir.join(extra_inc);
-    includes.push(format!("-I{}", p.display()));
+    includes.push(format!("-I{}", normalize_path(&p)));
   }
   let qt_ui_out_dir = qt_gen_dir.join("ui");
   if qt_tools.is_some() && !files.ui_files.is_empty() {
-    includes.push(format!("-I{}", qt_ui_out_dir.display()));
+    includes.push(format!("-I{}", normalize_path(&qt_ui_out_dir)));
   }
   for fl in pub_flags.iter().chain(priv_flags.iter()) {
     includes.extend(fl.cflags.clone());
@@ -628,7 +644,7 @@ pub(crate) fn generate_project_inner(
     ));
     if let Some((_, moc_dir)) = inline_moc {
       let mut merged_includes = includes.clone();
-      merged_includes.push(format!("-I{}", moc_dir.display()));
+      merged_includes.push(format!("-I{}", normalize_path(moc_dir)));
       let merged_includes = dedup_preserve_order(merged_includes);
       ninja.push(format!("  includes = {}", format_ninja_shell_flags(&merged_includes)));
     }
@@ -704,7 +720,7 @@ pub(crate) fn generate_project_inner(
     ));
     if let Some((_, moc_dir)) = inline_moc {
       let mut merged_includes = includes.clone();
-      merged_includes.push(format!("-I{}", moc_dir.display()));
+      merged_includes.push(format!("-I{}", normalize_path(moc_dir)));
       let merged_includes = dedup_preserve_order(merged_includes);
       ninja.push(format!("  includes = {}", format_ninja_shell_flags(&merged_includes)));
     }
@@ -779,7 +795,7 @@ pub(crate) fn generate_project_inner(
     ));
     if let Some((_, moc_dir)) = inline_moc {
       let mut merged_includes = dev_includes.clone();
-      merged_includes.push(format!("-I{}", moc_dir.display()));
+      merged_includes.push(format!("-I{}", normalize_path(moc_dir)));
       let merged_includes = dedup_preserve_order(merged_includes);
       ninja.push(format!("  includes = {}", format_ninja_shell_flags(&merged_includes)));
     } else {
@@ -835,7 +851,7 @@ pub(crate) fn generate_project_inner(
     ));
     if let Some((_, moc_dir)) = inline_moc {
       let mut merged_includes = dev_includes.clone();
-      merged_includes.push(format!("-I{}", moc_dir.display()));
+      merged_includes.push(format!("-I{}", normalize_path(moc_dir)));
       let merged_includes = dedup_preserve_order(merged_includes);
       ninja.push(format!("  includes = {}", format_ninja_shell_flags(&merged_includes)));
     } else {
@@ -1103,6 +1119,23 @@ mod tests {
     let no_lto_project = generate_with_cfg(no_lto.path(), &test_cfg("release")).expect("generate non-LTO ar");
     let no_lto_ninja = fs::read_to_string(no_lto_project.ninja_path).expect("read non-LTO ar ninja");
     assert!(no_lto_ninja.contains("\nar = ar\n"));
+  }
+
+  #[test]
+  fn normalize_path_text_strips_verbatim_prefixes_and_backslashes() {
+    assert_eq!(normalize_path_text(r"\\?\C:\work\app"), "C:/work/app");
+    assert_eq!(normalize_path_text(r"\\?\UNC\server\share\app"), "//server/share/app");
+    assert_eq!(normalize_path_text(r"C:\work\app"), "C:/work/app");
+    assert_eq!(normalize_path_text("/work/app"), "/work/app");
+  }
+
+  #[test]
+  fn escape_ninja_escapes_colons_and_normalizes_separators() {
+    assert_eq!(escape_ninja("C:/work/app"), "C$:/work/app");
+    assert_eq!(escape_ninja(r"C:\work\app"), "C$:/work/app");
+    assert_eq!(escape_ninja(r"\\?\C:\work\a b"), "C$:/work/a$ b");
+    assert_eq!(escape_ninja("plain/path"), "plain/path");
+    assert_eq!(escape_ninja("a$b"), "a$$b");
   }
 
   #[test]
