@@ -138,7 +138,7 @@ If the selected profile is missing from the manifest:
 - `release`: `opt-level = 3`, `debug = false`, `defines = ["NDEBUG"]`.
 - Any other profile: `opt-level = 0`, `debug = true`.
 
-If the profile exists, omitted fields use their zero defaults; `opt-level` omitted on an existing profile falls back to `-O0`.
+If the profile exists, omitted fields inherit the built-in defaults above; explicitly supplied values, including `defines = []` or `opt-level = 0`, override the defaults. For example, `[profile.release]` with only `lto = true` keeps `-O3`, no `-g`, and `-DNDEBUG`.
 
 - `opt-level` (integer or string): `-O<n>` or `-O<s>` (for example `"s"`, `"z"`).
 - `debug` (bool, optional): `true` adds `-g`.

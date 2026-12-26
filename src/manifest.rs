@@ -234,14 +234,48 @@ pub(crate) struct ProfileConfig {
   pub(crate) strip: bool,
   #[serde(default)]
   pub(crate) rpath: bool,
-  #[serde(default)]
-  pub(crate) defines: Vec<String>,
+  pub(crate) defines: Option<Vec<String>>,
   #[serde(default)]
   pub(crate) cflags: Vec<String>,
   #[serde(default)]
   pub(crate) cxxflags: Vec<String>,
   #[serde(default)]
   pub(crate) ldflags: Vec<String>,
+}
+
+impl ProfileConfig {
+  pub(crate) fn builtin_defaults(profile: &str) -> Self {
+    if profile == "release" {
+      Self {
+        opt_level: Some(OptLevel::Num(3)),
+        debug: Some(false),
+        defines: Some(vec!["NDEBUG".to_string()]),
+        ..Default::default()
+      }
+    } else {
+      Self {
+        opt_level: Some(OptLevel::Num(0)),
+        debug: Some(true),
+        defines: Some(Vec::new()),
+        ..Default::default()
+      }
+    }
+  }
+
+  pub(crate) fn inherit_builtin_defaults(mut self, profile: &str) -> Self {
+    let defaults = Self::builtin_defaults(profile);
+    self.opt_level = self.opt_level.or(defaults.opt_level);
+    self.debug = self.debug.or(defaults.debug);
+    self.defines = self.defines.or(defaults.defines);
+    self
+  }
+
+  pub(crate) fn resolve_for(profiles: &BTreeMap<String, ProfileConfig>, profile: &str) -> Self {
+    match profiles.get(profile) {
+      Some(config) => config.clone().inherit_builtin_defaults(profile),
+      None => Self::builtin_defaults(profile),
+    }
+  }
 }
 
 #[derive(Debug, Clone)]
@@ -424,5 +458,56 @@ mod tests {
       export_pc: true,
     };
     assert!(effective_export_pc(true, Some(&enabled)));
+  }
+
+  fn parse_profile(extra: &str, profile: &str) -> ProfileConfig {
+    let manifest: Manifest = toml::from_str(&format!("[package]\nname = \"demo\"\n\n{extra}")).expect("parse manifest");
+    let profiles = manifest.profile.unwrap_or_default();
+    ProfileConfig::resolve_for(&profiles, profile)
+  }
+
+  #[test]
+  fn partial_release_profile_inherits_builtin_defaults() {
+    let resolved = parse_profile("[profile.release]\nlto = true\n", "release");
+    assert!(resolved.opt_level.as_ref().is_some_and(|level| level.as_flag() == "-O3"));
+    assert_eq!(resolved.debug, Some(false));
+    assert_eq!(resolved.defines, Some(vec!["NDEBUG".to_string()]));
+    assert!(resolved.lto.as_ref().is_some_and(LtoSetting::is_enabled));
+  }
+
+  #[test]
+  fn explicit_release_defines_empty_and_opt_level_override_defaults() {
+    let resolved = parse_profile("[profile.release]\ndefines = []\nopt-level = 0\n", "release");
+    assert_eq!(resolved.defines, Some(Vec::new()));
+    assert!(resolved.opt_level.as_ref().is_some_and(|level| level.as_flag() == "-O0"));
+    assert_eq!(resolved.debug, Some(false));
+
+    let with_debug = parse_profile("[profile.release]\ndebug = true\ndefines = [\"CUSTOM\"]\n", "release");
+    assert_eq!(with_debug.debug, Some(true));
+    assert_eq!(with_debug.defines, Some(vec!["CUSTOM".to_string()]));
+    assert!(with_debug.opt_level.as_ref().is_some_and(|level| level.as_flag() == "-O3"));
+  }
+
+  #[test]
+  fn partial_dev_and_custom_profiles_inherit_dev_defaults() {
+    let dev = parse_profile("[profile.dev]\nsanitizers = [\"address\"]\n", "dev");
+    assert!(dev.opt_level.as_ref().is_some_and(|level| level.as_flag() == "-O0"));
+    assert_eq!(dev.debug, Some(true));
+    assert_eq!(dev.sanitizers, vec!["address".to_string()]);
+
+    let custom = parse_profile("[profile.ci]\nstrip = true\n", "ci");
+    assert!(custom.opt_level.as_ref().is_some_and(|level| level.as_flag() == "-O0"));
+    assert_eq!(custom.debug, Some(true));
+    assert!(custom.strip);
+
+    let missing_release = parse_profile("", "release");
+    assert!(missing_release.opt_level.as_ref().is_some_and(|level| level.as_flag() == "-O3"));
+    assert_eq!(missing_release.debug, Some(false));
+    assert_eq!(missing_release.defines, Some(vec!["NDEBUG".to_string()]));
+
+    let missing_other = parse_profile("", "dev");
+    assert!(missing_other.opt_level.as_ref().is_some_and(|level| level.as_flag() == "-O0"));
+    assert_eq!(missing_other.debug, Some(true));
+    assert_eq!(missing_other.defines, Some(Vec::new()));
   }
 }

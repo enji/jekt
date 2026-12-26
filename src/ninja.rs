@@ -168,22 +168,7 @@ pub(crate) fn generate_project_inner(
   let build_cfg = manifest.build.clone().unwrap_or_default();
   let tc_cfg = manifest.toolchain.clone().unwrap_or_default();
   let profiles = manifest.profile.clone().unwrap_or_default();
-  let prof = profiles.get(&cfg.profile).cloned().unwrap_or_else(|| {
-    if cfg.profile == "release" {
-      ProfileConfig {
-        opt_level: Some(OptLevel::Num(3)),
-        debug: Some(false),
-        defines: vec!["NDEBUG".to_string()],
-        ..Default::default()
-      }
-    } else {
-      ProfileConfig {
-        opt_level: Some(OptLevel::Num(0)),
-        debug: Some(true),
-        ..Default::default()
-      }
-    }
-  });
+  let prof = ProfileConfig::resolve_for(&profiles, &cfg.profile);
 
   let cc_bin = cfg
     .cli_cc
@@ -464,7 +449,7 @@ pub(crate) fn generate_project_inner(
       defines.push(format!("-D{key}={val}"));
     }
   }
-  for def in &prof.defines {
+  for def in prof.defines.iter().flatten() {
     defines.push(format!("-D{def}"));
   }
   let defines = dedup_preserve_order(defines);
@@ -1457,5 +1442,36 @@ cxxflags = ["-fPIE", "-fPIC"]
     if let (Some(pie), Some(pic)) = (shared_cxxflags.find("-fPIE"), shared_cxxflags.rfind("-fPIC")) {
       assert!(pic > pie, "-fPIC should follow -fPIE: {shared_cxxflags}");
     }
+  }
+
+  #[test]
+  fn partial_release_profile_preserves_o3_and_ndebug() {
+    let tmp = TempDir::new("profile-partial");
+    write_file(
+      &tmp.path().join("Jekt.toml"),
+      &minimal_manifest("[profile.release]\nlto = true\n\n[toolchain]\ncc = \"jekt-missing-cc\"\ncxx = \"jekt-missing-cxx\"\n"),
+    );
+    let project = generate_with_cfg(tmp.path(), &test_cfg("release")).expect("generate partial release profile");
+    let ninja = fs::read_to_string(project.ninja_path).expect("read build.ninja");
+    let cxxflags = ninja.lines().find(|line| line.starts_with("cxxflags = ")).expect("cxxflags line");
+    let defines = ninja.lines().find(|line| line.starts_with("defines = ")).expect("defines line");
+    assert!(cxxflags.contains("-O3"), "expected inherited -O3: {cxxflags}");
+    assert!(!cxxflags.contains("-g"), "release must not add -g: {cxxflags}");
+    assert!(defines.contains("-DNDEBUG"), "expected inherited -DNDEBUG: {defines}");
+  }
+
+  #[test]
+  fn explicit_empty_profile_defines_override_ndebug() {
+    let tmp = TempDir::new("profile-defines");
+    let manifest = minimal_manifest(
+      "[profile.release]\ndefines = []\nopt-level = 0\n\n[toolchain]\ncc = \"jekt-missing-cc\"\ncxx = \"jekt-missing-cxx\"\n",
+    );
+    write_file(&tmp.path().join("Jekt.toml"), &manifest);
+    let project = generate_with_cfg(tmp.path(), &test_cfg("release")).expect("generate explicit empty defines");
+    let ninja = fs::read_to_string(project.ninja_path).expect("read build.ninja");
+    let cxxflags = ninja.lines().find(|line| line.starts_with("cxxflags = ")).expect("cxxflags line");
+    let defines = ninja.lines().find(|line| line.starts_with("defines = ")).expect("defines line");
+    assert!(cxxflags.contains("-O0"), "expected explicit -O0: {cxxflags}");
+    assert!(defines.trim() == "defines =", "expected no defines: {defines}");
   }
 }
