@@ -26,8 +26,8 @@ Expected output:
 Hello from sample1!
 ```
 
-## Current Scope (`v0.1.0`)
+## Current Scope (`v0.2.0`)
 
-- **Supported platform:** Linux; Windows (MSYS2 UCRT64 only) is supported in `v0.2.0` and awaiting its first live CI run (Windows / MSVC is not supported).
+- **Supported platforms:** Linux and Windows (MSYS2 UCRT64 only; Windows / MSVC is not supported). Windows support is verified via the `windows-msys2-ucrt64` GitHub Actions job (GCC, `pkgconf`, Ninja, Qt 6 Widgets offscreen).
 - **Qt scope:** Qt Widgets only — Qt Quick / QML is not supported.
 

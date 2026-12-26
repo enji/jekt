@@ -7,10 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-27
+
 ### Added
 
-- **Windows (MSYS2 UCRT64) support:** Platform executable suffixes (`.exe`) for build outputs, examples, tests, install/uninstall, and tool lookup (`pkgconf`/Qt tools); platform-aware `PKG_CONFIG_PATH` joining (`std::env::join_paths`); forward-slash path normalization and Ninja `:` escaping; `compile_commands.json` copied to the project root on Windows (with byte-match cleanup in `jekt clean`); ELF-only `-Wl,-rpath,$ORIGIN` and `-fPIC` flags omitted on Windows; explicit error for `[lib] kind = "shared"` on Windows; unit/integration tests ported and Unix-only shell-fake tests gated; a `windows-msys2-ucrt64` GitHub Actions job (Qt 6 Widgets scope, first live run pending). See `spec/windows-msys2.md`.
+- **Windows (MSYS2 UCRT64) support:** Build and test Jekt projects from an MSYS2 UCRT64 shell using GCC, `pkgconf`, Ninja, and Qt 6 Widgets (offscreen tested). Platform executable suffixes (`.exe`) for build outputs, examples, tests, install/uninstall, and tool lookup (`pkgconf`/Qt tools); platform-aware `PKG_CONFIG_PATH` joining (`std::env::join_paths`); forward-slash path normalization and Ninja `:` escaping; `compile_commands.json` copied to the project root on Windows (with byte-match cleanup in `jekt clean`); ELF-only `-Wl,-rpath,$ORIGIN` and `-fPIC` flags omitted on Windows; explicit unsupported error for `[lib] kind = "shared"` on Windows; unit/integration tests ported and Unix-only shell-fake tests gated. See `spec/windows-msys2.md`.
+- **Windows CI and repository hygiene:** `.gitattributes` enforces LF line endings (`* text=auto eol=lf`); CI is split into `.github/workflows/ci.yml` (Linux) and `.github/workflows/windows.yml` (MSYS2 UCRT64) with `paths-ignore` for docs/spec/markdown and `[ci win]` commit-message triggers; the Windows job probes the toolchain and Qt 6 layout and runs Clippy and the full test suite.
 - **User configuration (`$XDG_CONFIG_HOME/jekt/config.toml`):** Optional defaults for `jekt new` and `jekt init`: `[new].test_framework` (`none`, `doctest`, `catch2`, `gtest`, `qt-test`), `[new.main]` / `[new.main.<template>]` customization of the `src/main.<ext>` extension and content, and `[[new.files]]` extra initial files with path-safety checks, `executable` bits, `when_exists`, and opt-in `{{name}}` interpolation. New CLI flags on `new` and `init`: `--config <PATH>`, `--no-user-config`, and `--test-framework <NAME>`. Non-`none` test frameworks add a deterministic `[dev-dependencies]` entry (`doctest`, `catch2-with-main`, `gtest_main`, or `Qt6Test`/`Qt5Test` for Qt templates only) and fall back with a warning when incompatible with the selected template. See [`new` / `init`](docs/03-usage/01-new-init.md) and `spec/user-config.md`.
+
+### Fixed
+
+- **Windows portability fixes:** `archive_static` uses `$ar rcs $out $in` on Windows instead of `rm -f $out && $ar rcs $out $in` (Windows Ninja executes rule commands directly via `CreateProcess`, without a shell); `quote_ninja_shell_arg` uses `CommandLineToArgvW` / MSVCRT double-quoting on Windows for Ninja rule commands and flag variables; verbatim `\\?\` prefixes are stripped from `pkgconf`/`.pc` paths and `ninja -f` test paths; non-Unix `needless_bool` Clippy errors are resolved; unit tests are portable across path and filesystem differences.
+
+### Verified Environments
+
+- **Arch Linux (local, `3bc4528`):** 184 passed / 0 failed / 0 ignored (90 unit + 94 integration, no `SKIP`); `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, and `cargo check --target x86_64-pc-windows-gnu --locked --all-targets` passing.
+- **Debian stable (`debian:stable-slim`, rootless Podman, `:ro` + `--network none`, `3bc4528`):** full test suite and `cargo clippy --all-targets --locked -- -D warnings` passing; exact per-binary test counts are not recorded here.
+- **Ubuntu CI (`3bc4528`):** passed.
+- **Windows MSYS2 UCRT64 CI (`3bc4528`):** passed with GCC 16.2.0, Rust 1.101.0 (`x86_64-pc-windows-gnu`), `ninja 1.13.2`, `pkgconf 3.0.11`, and Qt 6.12.1 (`Qt6Core`, `Qt6Widgets`, `Qt6Test`), including `tests/qt6_widgets.rs` offscreen with no `SKIP`. `moc.exe`, `uic.exe`, and `rcc.exe` are found under `libexecdir` (`.../ucrt64/share/qt6/bin`).
+
+### Known Limitations
+
+- **Windows stale static-archive members:** `ar rcs` does not remove members whose object files were deleted, so incremental Windows builds can leave stale members in an existing `lib<name>.a`.
+- **Header extension ordering:** `HDR_EXTS` checks `H` before `h`; on case-insensitive filesystems (NTFS, APFS) header lookup can report `.H` even when the file is `.h`.
+- **Clang ThinLTO on Windows:** the live Clang ThinLTO test is skipped when `clang++` targets MSVC instead of the GNU toolchain.
+- **Windows scope:** MSYS2 UCRT64 only; Windows / MSVC, `vcpkg`, Qt WebEngine, Qt 5 on Windows CI, `[lib] kind = "shared"`, and DLL bundling / `windeployqt` are not supported in `v0.2.0`.
+- **Qt Quick / QML is not supported** (no `.qml` discovery, `QML_ELEMENT`, `qmltyperegistrar`, or `qmlcachegen`).
 
 ## [0.1.0] - 2026-12-26
 

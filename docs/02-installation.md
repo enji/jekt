@@ -21,7 +21,7 @@ pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-ninja \
   mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-qt6-base
 ```
 
-Then build as above with the `stable-x86_64-pc-windows-gnu` Rust toolchain. Live Windows runtime verification is tracked by the `windows-msys2-ucrt64` GitHub Actions job and is pending its first run; see [Limitations and Roadmap](08-limitations-and-roadmap.md).
+Then build as above with the `stable-x86_64-pc-windows-gnu` Rust toolchain. The `windows-msys2-ucrt64` GitHub Actions job verifies GCC, `pkgconf`, Ninja, and Qt 6 Widgets (offscreen) on UCRT64. Qt 5 is not covered on Windows CI in `v0.2.0`; see [Limitations and Roadmap](08-limitations-and-roadmap.md) for Windows caveats.
 
 ## Optional: Install with Cargo
 

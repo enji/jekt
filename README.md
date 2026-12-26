@@ -41,29 +41,22 @@ This prints `Hello from sample1!`.
 | `pkg-add`, `pkg-remove` | [Package Editing](docs/03-usage/05-pkg-add-remove.md) |
 | `install` (`--locked`, `--update-lock`), `uninstall` | [Install / Uninstall](docs/03-usage/06-install-uninstall.md) |
 
-## Verification Status (`v0.1.0`)
+## Verification Status (`v0.2.0`)
 
-- **Arch Linux:** Full 148-test suite (63 unit + 85 integration) passing with Qt 5.15.19 and Qt 6.12.1; end-to-end dogfooding passed on a header-only C++23 project (`sprite-engine`).
-- **Debian stable (`debian:stable-slim`, rootless Podman, `:ro` + `--network none`):** Qt 5.15.15 and Qt 6.8.2 side by side (`pkgconf 1.8.1`, `rustc 1.101.0`, `/usr/lib/qt6/libexec`); full 148-test suite and `cargo clippy --all-targets --locked -- -D warnings` passing on `6a95628` (including `tests/qt6_widgets.rs` and `tests/qt_inline_moc.rs` offscreen with no `SKIP`).
-- **GitHub Actions CI:** Ubuntu Qt 5 CI passes (`pkgconf 2.5.1-4`); a dedicated Ubuntu `qt6-widgets` CI job is configured in `.github/workflows/ci.yml` (pending its first live CI run).
+- **Arch Linux:** 184 passed / 0 failed / 0 ignored (90 unit + 94 integration, no `SKIP`) on `3bc4528` with Qt 5.15.19 and Qt 6.12.1; end-to-end dogfooding passed on a header-only C++23 project (`sprite-engine`).
+- **Debian stable (`debian:stable-slim`, rootless Podman, `:ro` + `--network none`):** Qt 5.15.15 and Qt 6.8.2 side by side (`pkgconf 1.8.1`, `rustc 1.101.0`, `/usr/lib/qt6/libexec`); full test suite and `cargo clippy --all-targets --locked -- -D warnings` passing on `3bc4528`.
+- **GitHub Actions CI:** Ubuntu Qt 5, Ubuntu Qt 6 Widgets, and Windows MSYS2 UCRT64 jobs pass on `3bc4528`. The Windows job uses GCC 16.2.0, Rust 1.101.0 (`x86_64-pc-windows-gnu`), `ninja 1.13.2`, `pkgconf 3.0.11`, and Qt 6.12.1 (`Qt6Core`, `Qt6Widgets`, `Qt6Test`), including `tests/qt6_widgets.rs` offscreen with no `SKIP`.
 
 ## Documentation
 
-Full manual index: [`docs/SUMMARY.md`](docs/SUMMARY.md)
+[Documentation](https://enji.github.io/jekt/) | [Changelog](CHANGELOG.md)
 
-- [Overview](docs/01-overview.md)
-- [Installation](docs/02-installation.md)
-- [Project Layout & Outputs](docs/04-project-layout.md)
-- [Manifest Reference (`Jekt.toml`)](docs/05-manifest.md)
-- [Qt Widgets Integration](docs/06-qt-widgets.md)
-- [Troubleshooting](docs/07-troubleshooting.md)
-- [Limitations & Roadmap](docs/08-limitations-and-roadmap.md)
-
-See also [`CHANGELOG.md`](CHANGELOG.md) and [`SECURITY.md`](SECURITY.md).
+- User guide & reference: https://enji.github.io/jekt/
+- Source docs (`mdBook`): [`docs/`](docs/)
 
 ## Current Limitations
 
-- **Platforms:** Linux is the primary platform. Windows MSYS2 UCRT64 support is implemented in `v0.2.0` and awaiting its first live CI run; Windows / MSVC is not supported.
+- **Platforms:** Linux is the primary platform; Windows (MSYS2 UCRT64 only) is supported in `v0.2.0` and verified via CI (Windows / MSVC is not supported). See [Limitations & Roadmap](docs/08-limitations-and-roadmap.md) for known Windows caveats (no shared library / DLL bundling, copied `compile_commands.json`, stale static-archive members on incremental object removal).
 - **Qt Widgets only:** Qt Quick / QML is not supported.
 - **`pkgconf` 1-character module names:** Some versions of `pkgconf` fail silently on 1-character `.pc` basenames; use names of 2 or more characters.
 

@@ -1,12 +1,13 @@
 # Limitations and Roadmap
 
-Current verification status, known limitations for `v0.1.0`, and candidate directions for future work. For actionable fixes to common errors, see [Troubleshooting](07-troubleshooting.md).
+Current verification status, known limitations for `v0.2.0`, and candidate directions for future work. For actionable fixes to common errors, see [Troubleshooting](07-troubleshooting.md).
 
-## Verification Status (`v0.1.0`)
+## Verification Status (`v0.2.0`)
 
-- **Arch Linux:** Local development environment with Qt 5.15.19 and Qt 6.12.1 (via `/usr/lib/qt6`). Current test suite: 63 unit + 85 integration = 148 tests passing. End-to-end dogfooding passed on a header-only C++23 project (`sprite-engine`: `generate`, `build`, `test`, `install`, `.pc` export, and `uninstall`).
-- **Debian stable (`debian:stable-slim`, rootless Podman, `:ro` + `--network none`):** Qt 5.15.15 and Qt 6.8.2 side by side (`pkgconf 1.8.1`, `rustc 1.101.0`, `/usr/lib/qt6/libexec`). Full 148-test suite (63 unit + 85 integration) and `cargo clippy --all-targets --locked -- -D warnings` pass on `6a95628`; `tests/qt6_widgets.rs` and `tests/qt_inline_moc.rs` pass offscreen with no `SKIP`.
-- **GitHub Actions CI:** Ubuntu Qt 5 CI passes (`pkgconf 2.5.1-4`); a dedicated Ubuntu `qt6-widgets` job is configured in `.github/workflows/ci.yml` and its first live run is pending.
+- **Arch Linux:** Local development environment with Qt 5.15.19 and Qt 6.12.1 (via `/usr/lib/qt6`). On `3bc4528`: 184 passed / 0 failed / 0 ignored (90 unit + 94 integration, no `SKIP`), with `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, and `cargo check --target x86_64-pc-windows-gnu --locked --all-targets` passing. End-to-end dogfooding passed on a header-only C++23 project (`sprite-engine`: `generate`, `build`, `test`, `install`, `.pc` export, and `uninstall`).
+- **Debian stable (`debian:stable-slim`, rootless Podman, `:ro` + `--network none`):** Qt 5.15.15 and Qt 6.8.2 side by side (`pkgconf 1.8.1`, `rustc 1.101.0`, `/usr/lib/qt6/libexec`). Full test suite and `cargo clippy --all-targets --locked -- -D warnings` pass on `3bc4528`; exact per-binary test counts are not recorded here.
+- **Windows MSYS2 UCRT64 CI (`3bc4528`):** Passed with GCC 16.2.0, Rust 1.101.0 (`x86_64-pc-windows-gnu`), `ninja 1.13.2`, `pkgconf 3.0.11`, and Qt 6.12.1 (`Qt6Core`, `Qt6Widgets`, `Qt6Test`), including `tests/qt6_widgets.rs` offscreen with no `SKIP`. `moc.exe`, `uic.exe`, and `rcc.exe` are found under `libexecdir` (`.../ucrt64/share/qt6/bin`).
+- **GitHub Actions CI:** Ubuntu Qt 5, Ubuntu Qt 6 Widgets, and Windows MSYS2 UCRT64 jobs pass on `3bc4528`.
 
 ## Qt Widgets and MOC Limitations
 
@@ -44,15 +45,18 @@ See [Qt Widgets Integration](06-qt-widgets.md) for full rules and examples.
 
 ## Platform and Language Limitations
 
-- **Windows (MSYS2 UCRT64):** Supported in `v0.2.0` for MSYS2 UCRT64 only. Behavior is implemented and verified locally via `cargo check --target x86_64-pc-windows-gnu --locked --all-targets`; live runtime verification through the `windows-msys2-ucrt64` GitHub Actions job is pending its first run. See [Windows MSYS2 UCRT64](https://github.com/enji/jekt/blob/main/spec/windows-msys2.md).
+- **Windows (MSYS2 UCRT64):** Supported in `v0.2.0` for MSYS2 UCRT64 only and verified by the `windows-msys2-ucrt64` GitHub Actions job (GCC, `pkgconf`, Ninja, Qt 6 Widgets offscreen). See [Windows MSYS2 UCRT64](https://github.com/enji/jekt/blob/main/spec/windows-msys2.md).
   - **MSVC ABI, `vcpkg`, and Qt WebEngine** are not supported.
+  - **Qt 5 on Windows CI** is not covered; Qt 5 tests skip when tools are absent.
   - **DLL bundling / `windeployqt`** is not performed; MinGW runtime DLLs must be available on `PATH`.
   - **`[lib] kind = "shared"` on Windows** returns an explicit unsupported error in `v0.2.0`; static and header-only libraries are supported.
   - **`-fsanitize=...`** flags are generally unsupported by the MinGW toolchain (Jekt does not change their emission).
   - **`compile_commands.json` on Windows** is copied to the project root rather than symlinked. `jekt clean` removes the root copy only when it is a regular file whose bytes match `<target>/<profile>/compile_commands.json`.
   - **`[[new.files]].executable`** is a no-op on Windows.
   - **Home/config lookup** uses `XDG_CONFIG_HOME` / `HOME` only (no `USERPROFILE` or `APPDATA` fallback, no `~\` expansion). Outside an MSYS2 shell, pass `--prefix` and `--config` explicitly.
-  - **Known verification checkpoints for the first Windows CI run:** `pkgconf` path format (MSYS2 `/ucrt64/...` vs `C:/msys64/ucrt64/...`), `ninja` shell behavior for `rm -f` and POSIX quoting (`--profile 'dev'` under `cmd.exe`), `-Wl,--strip-all` acceptance by MinGW `ld`, and Qt 6 packaging of `moc`/`uic`/`rcc` and `.pc` files in `mingw-w64-ucrt-x86_64-qt6-base`.
+  - **Stale static-archive members:** `ar rcs` on Windows does not remove members whose object files were deleted, so incremental Windows builds can leave stale members in an existing `lib<name>.a`.
+  - **Header extension ordering:** `HDR_EXTS` checks `H` before `h`; on case-insensitive filesystems (NTFS, APFS) header lookup can report `.H` even when the file is `.h`.
+  - **Clang ThinLTO on Windows:** the live test is skipped when `clang++` targets MSVC instead of the GNU toolchain.
 - **Windows / MSVC** is not supported.
 - C++20 modules (`dyndep`) are not supported.
 - `jekt clean` cannot run outside a directory containing `Jekt.toml` (to protect unrelated `target/` directories).
@@ -65,6 +69,8 @@ See [Qt Widgets Integration](06-qt-widgets.md) for full rules and examples.
 
 ## Roadmap
 
-Out of scope for `v0.1.0`, with no committed release date:
+Out of scope for `v0.2.0`, with no committed release date:
 
-- **Windows support (MSYS2 UCRT64):** In progress for `v0.2.0` — implementation and unit/integration test portability are complete; awaiting the first live `windows-msys2-ucrt64` CI run.
+- **Windows/MSVC adapter** and MinGW DLL / shared-library support (including import libraries and `windeployqt` integration).
+- **Qt 5 on Windows CI** coverage.
+- **Stale static-archive cleanup** on incremental Windows builds (`ar` member removal).

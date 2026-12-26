@@ -7,8 +7,8 @@ Qt Quick / QML is not supported: `.qml` files are not discovered, `QML_ELEMENT` 
 
 ## Verification Status
 
-- `tests/qt6_widgets.rs` builds and runs a minimal Qt 6 Widgets application offscreen and passes locally on Arch Linux (Qt 6.12.1). On Debian stable with Qt 5.15.15 and Qt 6.8.2 installed side by side (`pkgconf 1.8.1`, `rustc 1.101.0`, `/usr/lib/qt6/libexec`), the full 148-test suite (63 unit + 85 integration) and `cargo clippy --all-targets --locked -- -D warnings` pass; `tests/qt6_widgets.rs` and `tests/qt_inline_moc.rs` run offscreen with no `SKIP`.
-- `.github/workflows/ci.yml` configures a dedicated Ubuntu `qt6-widgets` job; its first live run is pending.
+- `tests/qt6_widgets.rs` builds and runs a minimal Qt 6 Widgets application offscreen and passes locally on Arch Linux (Qt 6.12.1) and in the Windows MSYS2 UCRT64 CI job (Qt 6.12.1, GCC 16.2.0, Rust 1.101.0, `ninja 1.13.2`, `pkgconf 3.0.11`, no `SKIP`). On Debian stable with Qt 5.15.15 and Qt 6.8.2 installed side by side (`pkgconf 1.8.1`, `rustc 1.101.0`, `/usr/lib/qt6/libexec`), the full test suite and `cargo clippy --all-targets --locked -- -D warnings` pass on `3bc4528`; `tests/qt6_widgets.rs` and `tests/qt_inline_moc.rs` run offscreen with no `SKIP`.
+- `.github/workflows/ci.yml` configures a dedicated Ubuntu `qt6-widgets` job; it passes on `3bc4528`.
 
 ## Development Packages and Quick Setup
 
@@ -18,6 +18,7 @@ Make sure the Qt development headers and tools (`moc`, `uic`, `rcc`) are install
 | --- | --- | --- |
 | Arch Linux | `qt5-base` | `qt6-base` |
 | Debian / Ubuntu | `qtbase5-dev`, `qtbase5-dev-tools` | `qt6-base-dev`, `qt6-base-dev-tools` |
+| MSYS2 UCRT64 | Not covered on Windows CI in `v0.2.0` | `mingw-w64-ucrt-x86_64-qt6-base` |
 
 On Debian / Ubuntu, `moc`, `uic`, and `rcc` are packaged separately in `qtbase5-dev-tools` / `qt6-base-dev-tools`. If tools are missing or mixed Qt 5 / Qt 6 versions conflict, see [Troubleshooting](07-troubleshooting.md).
 
