@@ -25,7 +25,7 @@ See [Qt Widgets Integration](06-qt-widgets.md) for full rules and examples.
 - Inline `<stem>.moc` scanning covers `src/` (including direct `src/bin/*` and `src/main.*`), `examples/<name>.<ext>` / `examples/<name>/main.<ext>`, and recursive `tests/`. Explicit `[[bin]]` sources outside `src/`, and nested files under `examples/<name>/` other than `main.*`, are not scanned.
 - `#include "moc_<stem>.cpp"` inlining is allowed only from shared `src/` implementation files. Actual binary entries, `examples/`, and `tests/` are errors (nested shared sources such as `src/bin/sub/*.cpp` are allowed). Generated header MOC includes the header itself, so headers require `#pragma once` or an include guard.
 - `#include` detection handles only quoted `"..."` directives; `<...>` and macro-expanded includes are not supported.
-- Tool lookup does not append `.exe` and relies on `Qt<version>Core.pc` variables or `$PATH`.
+- Tool lookup for Qt tools resolves `.exe` suffixes on Windows (MSYS2 UCRT64); on Linux it relies on `Qt<version>Core.pc` variables or `$PATH`.
 
 ## Lockfile Limitations
 
@@ -44,7 +44,16 @@ See [Qt Widgets Integration](06-qt-widgets.md) for full rules and examples.
 
 ## Platform and Language Limitations
 
-- Windows / MSVC and MSYS2 UCRT64 are not yet supported or verified (the implementation assumes Linux-style POSIX paths, GCC/Clang flags, `.a` / `.so` archives, and `compile_commands.json` symlinks). Qt tool lookup does not append `.exe`.
+- **Windows (MSYS2 UCRT64):** Supported in `v0.2.0` for MSYS2 UCRT64 only. Behavior is implemented and verified locally via `cargo check --target x86_64-pc-windows-gnu --locked --all-targets`; live runtime verification through the `windows-msys2-ucrt64` GitHub Actions job is pending its first run. See [Windows MSYS2 UCRT64](https://github.com/enji/jekt/blob/main/spec/windows-msys2.md).
+  - **MSVC ABI, `vcpkg`, and Qt WebEngine** are not supported.
+  - **DLL bundling / `windeployqt`** is not performed; MinGW runtime DLLs must be available on `PATH`.
+  - **`[lib] kind = "shared"` on Windows** returns an explicit unsupported error in `v0.2.0`; static and header-only libraries are supported.
+  - **`-fsanitize=...`** flags are generally unsupported by the MinGW toolchain (Jekt does not change their emission).
+  - **`compile_commands.json` on Windows** is copied to the project root rather than symlinked. `jekt clean` removes the root copy only when it is a regular file whose bytes match `<target>/<profile>/compile_commands.json`.
+  - **`[[new.files]].executable`** is a no-op on Windows.
+  - **Home/config lookup** uses `XDG_CONFIG_HOME` / `HOME` only (no `USERPROFILE` or `APPDATA` fallback, no `~\` expansion). Outside an MSYS2 shell, pass `--prefix` and `--config` explicitly.
+  - **Known verification checkpoints for the first Windows CI run:** `pkgconf` path format (MSYS2 `/ucrt64/...` vs `C:/msys64/ucrt64/...`), `ninja` shell behavior for `rm -f` and POSIX quoting (`--profile 'dev'` under `cmd.exe`), `-Wl,--strip-all` acceptance by MinGW `ld`, and Qt 6 packaging of `moc`/`uic`/`rcc` and `.pc` files in `mingw-w64-ucrt-x86_64-qt6-base`.
+- **Windows / MSVC** is not supported.
 - C++20 modules (`dyndep`) are not supported.
 - `jekt clean` cannot run outside a directory containing `Jekt.toml` (to protect unrelated `target/` directories).
 - `jekt pkg-add --path` applies only to Jekt projects that export `.pc` metadata. Plain `.pc` directories use `PKG_CONFIG_PATH` or `--with-path`.
@@ -58,4 +67,4 @@ See [Qt Widgets Integration](06-qt-widgets.md) for full rules and examples.
 
 Out of scope for `v0.1.0`, with no committed release date:
 
-- **Windows support (MSYS2 UCRT64):** Targeting MSYS2 UCRT64, including `.exe` Qt tool lookup and an alternative to `compile_commands.json` symlinks.
+- **Windows support (MSYS2 UCRT64):** In progress for `v0.2.0` — implementation and unit/integration test portability are complete; awaiting the first live `windows-msys2-ucrt64` CI run.

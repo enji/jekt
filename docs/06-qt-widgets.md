@@ -49,7 +49,7 @@ See [Manifest Reference (`[qt]`)](05-manifest.md#qt) for the full schema. Adding
 2. Check those candidate directories for executable files.
 3. Search `$PATH` for `<tool>-qt<version>`, then `<tool>` (without invoking external `which`).
 
-Tool lookup does not append `.exe` and relies on `Qt<version>Core.pc` variables or `$PATH`; see [Limitations and Roadmap](08-limitations-and-roadmap.md) for Windows notes. If a tool is missing, Jekt reports an error such as `Could not find Qt5 'moc' ...`.
+On Windows (MSYS2 UCRT64), tool lookup also resolves `<tool>.exe`; on Linux it relies on `Qt<version>Core.pc` variables or `$PATH`; see [Limitations and Roadmap](08-limitations-and-roadmap.md) for Windows notes. If a tool is missing, Jekt reports an error such as `Could not find Qt5 'moc' ...`.
 
 ## Header MOC
 

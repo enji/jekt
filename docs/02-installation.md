@@ -12,6 +12,17 @@ cargo build --release --locked
 
 The compiled binary is written to `target/release/jekt`.
 
+## Windows (MSYS2 UCRT64)
+
+Windows support in `v0.2.0` targets **MSYS2 UCRT64 only** (no MSVC, no `vcpkg`). Inside an MSYS2 UCRT64 shell, install the toolchain and Qt 6 Widgets with `pacman`:
+
+```sh
+pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-ninja \
+  mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-qt6-base
+```
+
+Then build as above with the `stable-x86_64-pc-windows-gnu` Rust toolchain. Live Windows runtime verification is tracked by the `windows-msys2-ucrt64` GitHub Actions job and is pending its first run; see [Limitations and Roadmap](08-limitations-and-roadmap.md).
+
 ## Optional: Install with Cargo
 
 To install `jekt` onto your `PATH` (Cargo's bin directory):

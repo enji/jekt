@@ -63,7 +63,7 @@ See also [`CHANGELOG.md`](CHANGELOG.md) and [`SECURITY.md`](SECURITY.md).
 
 ## Current Limitations
 
-- **Linux only in `v0.1.0`:** Windows support (MSYS2 UCRT64) is planned as an unscheduled roadmap item.
+- **Platforms:** Linux is the primary platform. Windows MSYS2 UCRT64 support is implemented in `v0.2.0` and awaiting its first live CI run; Windows / MSVC is not supported.
 - **Qt Widgets only:** Qt Quick / QML is not supported.
 - **`pkgconf` 1-character module names:** Some versions of `pkgconf` fail silently on 1-character `.pc` basenames; use names of 2 or more characters.
 

@@ -28,6 +28,6 @@ Hello from sample1!
 
 ## Current Scope (`v0.1.0`)
 
-- **Supported platform:** Linux (Windows / MSVC and MSYS2 UCRT64 are not supported yet).
+- **Supported platform:** Linux; Windows (MSYS2 UCRT64 only) is supported in `v0.2.0` and awaiting its first live CI run (Windows / MSVC is not supported).
 - **Qt scope:** Qt Widgets only — Qt Quick / QML is not supported.
 

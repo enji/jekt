@@ -84,7 +84,7 @@ Checks and fixes:
 
 1. Install the Qt development packages for your distribution (Arch: `qt5-base` / `qt6-base`; Debian / Ubuntu: `qtbase5-dev`, `qtbase5-dev-tools`, `qt6-base-dev`, `qt6-base-dev-tools`, optionally `qt5-qmake` when using `QT_SELECT=qt5`). See [Qt Widgets Integration](06-qt-widgets.md).
 2. Confirm that `pkgconf --variable=libexecdir Qt5Core` or `pkgconf --variable=bindir Qt6Core` returns the tool directory.
-3. Put `moc-qt5` / `uic-qt5` / `rcc-qt5` (or `moc-qt6` / `uic-qt6` / `rcc-qt6`) or `moc` / `uic` / `rcc` on `$PATH`. Jekt does not append `.exe` (see [Limitations and Roadmap](08-limitations-and-roadmap.md) for Windows notes).
+3. Put `moc-qt5` / `uic-qt5` / `rcc-qt5` (or `moc-qt6` / `uic-qt6` / `rcc-qt6`) or `moc` / `uic` / `rcc` on `$PATH`. Windows (MSYS2 UCRT64) resolves `<tool>.exe` as well; see [Limitations and Roadmap](08-limitations-and-roadmap.md) for Windows notes.
 4. Check that `[qt].version` matches the installed Qt version (default: `"6"`).
 
 ## Stale `build.ninja` Appears to Be Used
