@@ -1,10 +1,12 @@
 use std::ffi::OsString;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+mod common;
+use common::{exe_name, norm_path};
 
 static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
 
@@ -40,8 +42,29 @@ fn write_file(path: &Path, contents: &str) {
   fs::write(path, contents).expect("write temp file");
 }
 
+#[cfg(unix)]
 fn file_mode(path: &Path) -> u32 {
+  use std::os::unix::fs::PermissionsExt;
   fs::metadata(path).expect("read file metadata").permissions().mode() & 0o777
+}
+
+fn assert_mode(path: &Path, expected: u32) {
+  #[cfg(unix)]
+  assert_eq!(file_mode(path), expected);
+  #[cfg(not(unix))]
+  let _ = (path, expected);
+}
+
+fn join_destdir(destdir: &Path, prefix: &Path) -> PathBuf {
+  let mut out = destdir.to_path_buf();
+  for component in prefix.components() {
+    match component {
+      Component::RootDir | Component::Prefix(_) | Component::CurDir => {}
+      Component::Normal(part) => out.push(part),
+      Component::ParentDir => out.push(".."),
+    }
+  }
+  out
 }
 
 fn command_available(name: &str) -> bool {
@@ -140,10 +163,10 @@ fn install_default_home_prefix_builds_release_and_warns_path() {
   assert_success("jekt install default home prefix", &output);
 
   let prefix = home.join(".jekt");
-  let installed = prefix.join("bin/installbin");
+  let installed = prefix.join("bin").join(exe_name("installbin"));
   assert!(installed.is_file(), "expected installed binary at {}", installed.display());
-  assert_eq!(file_mode(&installed), 0o755);
-  assert!(project.join("target/release/installbin").is_file());
+  assert_mode(&installed, 0o755);
+  assert!(project.join("target/release").join(exe_name("installbin")).is_file());
   assert!(project.join("target/release/build.ninja").is_file());
 
   let run_output = Command::new(&installed).output().expect("run installed binary");
@@ -181,7 +204,7 @@ fn install_suppresses_path_warning_when_prefix_bin_is_in_path() {
     .output()
     .expect("run jekt install");
   assert_success("jekt install with prefix bin in PATH", &output);
-  assert!(prefix_bin.join("installbinpath").is_file());
+  assert!(prefix_bin.join(exe_name("installbinpath")).is_file());
   let stderr = String::from_utf8_lossy(&output.stderr);
   assert!(!stderr.contains("is not in PATH"), "unexpected PATH warning:\n{stderr}");
 }
@@ -195,24 +218,25 @@ fn install_explicit_prefix_destdir_and_destdir_flag_override() {
   let tmp = TempDir::new("destdir");
   let project = tmp.path().join("project");
   write_static_lib_bin_project(&project, "stageapp");
-  let prefix = "/opt/jekt-stage-test";
+  let prefix = tmp.path().join("opt/jekt-stage-test");
 
   let stage_env = tmp.path().join("stage-env");
   let output = jekt(&project)
-    .args(["install", "--prefix", prefix])
+    .args(["install", "--prefix"])
+    .arg(&prefix)
     .env("DESTDIR", &stage_env)
     .output()
     .expect("run jekt install with DESTDIR");
   assert_success("jekt install with DESTDIR", &output);
 
-  let stage_root = stage_env.join("opt/jekt-stage-test");
-  assert!(stage_root.join("bin/stageapp").is_file());
+  let stage_root = join_destdir(&stage_env, &prefix);
+  assert!(stage_root.join("bin").join(exe_name("stageapp")).is_file());
   assert!(stage_root.join("lib/libstageapp.a").is_file());
   assert!(stage_root.join("include/demo.hh").is_file());
   let pc_path = stage_root.join("lib/pkgconfig/stageapp.pc");
   assert!(pc_path.is_file());
   let pc = fs::read_to_string(&pc_path).expect("read staged .pc");
-  assert!(pc.contains(&format!("prefix={prefix}")));
+  assert!(pc.contains(&format!("prefix={}", norm_path(&prefix))));
   assert!(pc.contains("libdir=${prefix}/lib"));
   assert!(pc.contains("includedir=${prefix}/include"));
   assert!(
@@ -228,18 +252,20 @@ fn install_explicit_prefix_destdir_and_destdir_flag_override() {
   let stage_cli = tmp.path().join("stage-cli");
   let stage_env_ignored = tmp.path().join("stage-env-ignored");
   let output = jekt(&project)
-    .args(["install", "--prefix", prefix, "--destdir"])
+    .args(["install", "--prefix"])
+    .arg(&prefix)
+    .arg("--destdir")
     .arg(&stage_cli)
     .env("DESTDIR", &stage_env_ignored)
     .output()
     .expect("run jekt install with --destdir override");
   assert_success("jekt install with --destdir override", &output);
-  let cli_root = stage_cli.join("opt/jekt-stage-test");
-  assert!(cli_root.join("bin/stageapp").is_file());
+  let cli_root = join_destdir(&stage_cli, &prefix);
+  assert!(cli_root.join("bin").join(exe_name("stageapp")).is_file());
   assert!(cli_root.join("lib/pkgconfig/stageapp.pc").is_file());
   assert!(!stage_env_ignored.exists(), "DESTDIR should be overridden by --destdir");
   let pc = fs::read_to_string(cli_root.join("lib/pkgconfig/stageapp.pc")).expect("read override .pc");
-  assert!(pc.contains(&format!("prefix={prefix}")));
+  assert!(pc.contains(&format!("prefix={}", norm_path(&prefix))));
   assert!(!pc.contains(&stage_cli.display().to_string()));
 }
 
@@ -282,20 +308,20 @@ fn install_static_lib_bin_headers_and_pc() {
   assert_success("jekt install static lib + bin", &output);
 
   let lib = prefix.join("lib/libinstlib.a");
-  let bin = prefix.join("bin/tool");
+  let bin = prefix.join("bin").join(exe_name("tool"));
   let header = prefix.join("include/pub.hh");
   assert!(lib.is_file());
-  assert_eq!(file_mode(&lib), 0o644);
+  assert_mode(&lib, 0o644);
   assert!(bin.is_file());
-  assert_eq!(file_mode(&bin), 0o755);
+  assert_mode(&bin, 0o755);
   assert!(header.is_file());
-  assert_eq!(file_mode(&header), 0o644);
+  assert_mode(&header, 0o644);
   assert!(!prefix.join("include/excluded.hh").exists());
   let pc_path = prefix.join("lib/pkgconfig/instlib.pc");
   assert!(pc_path.is_file());
-  assert_eq!(file_mode(&pc_path), 0o644);
+  assert_mode(&pc_path, 0o644);
   let pc = fs::read_to_string(&pc_path).expect("read installed .pc");
-  assert!(pc.contains(&format!("prefix={}", prefix.display())));
+  assert!(pc.contains(&format!("prefix={}", norm_path(&prefix))));
   assert!(pc.contains("libdir=${prefix}/lib"));
   assert!(pc.contains("includedir=${prefix}/include"));
   assert!(pc.contains("Cflags: -I${includedir}"));
@@ -318,9 +344,11 @@ fn install_static_lib_bin_headers_and_pc() {
     .expect("query installed .pc with pkgconf");
   assert_success("pkgconf query installed .pc", &query);
   let query_out = String::from_utf8_lossy(&query.stdout);
-  assert!(query_out.contains(&format!("-I{}", prefix.join("include").display())));
+  let inc = norm_path(&prefix.join("include"));
+  let libdir = norm_path(&prefix.join("lib"));
+  assert!(query_out.contains(&format!("-I{inc}")) || query_out.contains(&prefix.join("include").display().to_string()));
   assert!(query_out.contains("-DMANUAL=1"));
-  assert!(query_out.contains(&format!("-L{}", prefix.join("lib").display())));
+  assert!(query_out.contains(&format!("-L{libdir}")) || query_out.contains(&prefix.join("lib").display().to_string()));
   assert!(query_out.contains("-linstlib"));
 }
 
@@ -350,14 +378,14 @@ fn install_header_only_library() {
 
   let header = prefix.join("include/hdronly.hh");
   assert!(header.is_file());
-  assert_eq!(file_mode(&header), 0o644);
+  assert_mode(&header, 0o644);
   assert!(!prefix.join("lib/libhdronly.a").exists());
   assert!(!prefix.join("lib/libhdronly.so").exists());
   let pc_path = prefix.join("lib/pkgconfig/hdronly.pc");
   assert!(pc_path.is_file());
-  assert_eq!(file_mode(&pc_path), 0o644);
+  assert_mode(&pc_path, 0o644);
   let pc = fs::read_to_string(&pc_path).expect("read header-only .pc");
-  assert!(pc.contains(&format!("prefix={}", prefix.display())));
+  assert!(pc.contains(&format!("prefix={}", norm_path(&prefix))));
   assert!(pc.contains("Cflags: -I${includedir}"));
   assert!(pc.contains("Libs:"));
   assert!(!pc.contains("-L${libdir}"));
@@ -396,9 +424,9 @@ fn install_bin_filter_and_unknown_bin() {
     .expect("run jekt install --bin");
   assert_success("jekt install --bin tool", &output);
 
-  let bin = prefix.join("bin/tool");
+  let bin = prefix.join("bin").join(exe_name("tool"));
   assert!(bin.is_file());
-  assert_eq!(file_mode(&bin), 0o755);
+  assert_mode(&bin, 0o755);
   assert!(!prefix.join("lib/libselectbin.a").exists());
   assert!(!prefix.join("include/priv.hh").exists());
   assert!(!prefix.join("lib/pkgconfig/selectbin.pc").exists());
@@ -477,11 +505,11 @@ fn install_profile_dev_uses_dev_target() {
     .expect("run jekt install --profile dev");
   assert_success("jekt install --profile dev", &output);
 
-  assert!(project.join("target/dev/devapp").is_file());
-  assert!(!project.join("target/release/devapp").exists());
-  let installed = prefix.join("bin/devapp");
+  assert!(project.join("target/dev").join(exe_name("devapp")).is_file());
+  assert!(!project.join("target/release").join(exe_name("devapp")).exists());
+  let installed = prefix.join("bin").join(exe_name("devapp"));
   assert!(installed.is_file());
-  assert_eq!(file_mode(&installed), 0o755);
+  assert_mode(&installed, 0o755);
   let run_output = Command::new(&installed).output().expect("run installed dev binary");
   assert_success("installed dev binary", &run_output);
   assert!(String::from_utf8_lossy(&run_output.stdout).contains("dev-ok"));

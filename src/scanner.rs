@@ -310,7 +310,7 @@ pub(crate) fn resolve_bin_targets(project_dir: &Path, manifest: &Manifest, files
         let rel = p.strip_prefix(project_dir).unwrap_or(p);
         bin_cfgs.push(BinConfig {
           name: manifest.package.name.clone(),
-          path: rel.display().to_string(),
+          path: rel.display().to_string().replace('\\', "/"),
           cflags: Vec::new(),
           cxxflags: Vec::new(),
           ldflags: Vec::new(),
@@ -323,7 +323,7 @@ pub(crate) fn resolve_bin_targets(project_dir: &Path, manifest: &Manifest, files
     let rel = p.strip_prefix(project_dir).unwrap_or(p);
     bin_cfgs.push(BinConfig {
       name: stem.to_string(),
-      path: rel.display().to_string(),
+      path: rel.display().to_string().replace('\\', "/"),
       cflags: Vec::new(),
       cxxflags: Vec::new(),
       ldflags: Vec::new(),
@@ -511,10 +511,10 @@ mod tests {
     let entries = resolve_example_targets(tmp.path(), &target_dir, &manifest, &[]);
     assert_eq!(entries.len(), 3);
     assert_eq!(entries["auto"].0, tmp.path().join("override.cc"));
-    assert_eq!(entries["auto"].1, target_dir.join("examples/auto"));
+    assert_eq!(entries["auto"].1, target_dir.join("examples").join(exe_filename("auto")));
     assert_eq!(entries["custom"].0, tmp.path().join("custom.cc"));
     assert_eq!(entries["nested"].0, tmp.path().join("examples/nested/main.cc"));
-    assert_eq!(entries["nested"].1, target_dir.join("examples/nested"));
+    assert_eq!(entries["nested"].1, target_dir.join("examples").join(exe_filename("nested")));
   }
 
   #[test]
@@ -531,9 +531,12 @@ mod tests {
     let entries = resolve_test_targets(project_dir, target_dir, &manifest, &files);
     assert_eq!(entries.len(), 3);
     assert_eq!(entries["basic_test"].0, project_dir.join("tests/override.cc"));
-    assert_eq!(entries["basic_test"].1, target_dir.join("tests/basic_test"));
+    assert_eq!(
+      entries["basic_test"].1,
+      target_dir.join("tests").join(exe_filename("basic_test"))
+    );
     assert_eq!(entries["explicit"].0, project_dir.join("tests/custom.cc"));
-    assert_eq!(entries["explicit"].1, target_dir.join("tests/explicit"));
+    assert_eq!(entries["explicit"].1, target_dir.join("tests").join(exe_filename("explicit")));
     assert_eq!(entries["other"].0, project_dir.join("tests/other.cc"));
   }
 

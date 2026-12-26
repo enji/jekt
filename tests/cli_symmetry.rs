@@ -4,6 +4,9 @@ use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod common;
+use common::exe_name;
+
 static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
 
 struct TempDir {
@@ -243,7 +246,7 @@ fn install_locked_and_update_lock_run_lock_checks_before_install() {
     project.join("Jekt.lock").is_file(),
     "install --update-lock must create Jekt.lock"
   );
-  assert!(prefix.join("bin/lockinstall").is_file());
+  assert!(prefix.join("bin").join(exe_name("lockinstall")).is_file());
 
   let output = jekt(&project)
     .args(["install", "--locked", "--prefix"])
@@ -270,9 +273,12 @@ fn build_bin_builds_only_requested_binary_and_reports_missing() {
 
   let output = jekt(&project).args(["build", "--bin", "tool"]).output().expect("run jekt build --bin tool");
   assert_success("jekt build --bin tool", &output);
-  assert!(project.join("target/dev/tool").is_file(), "expected target/dev/tool");
   assert!(
-    !project.join("target/dev/appbin").exists(),
+    project.join("target/dev").join(exe_name("tool")).is_file(),
+    "expected target/dev/tool"
+  );
+  assert!(
+    !project.join("target/dev").join(exe_name("appbin")).exists(),
     "build --bin tool must not build the default binary"
   );
 
@@ -315,8 +321,8 @@ fn test_filter_selects_one_target_and_forwards_arguments() {
   let stdout = String::from_utf8_lossy(&output.stdout);
   assert!(stdout.contains("first-ran"), "stdout:\n{stdout}");
   assert!(!stdout.contains("second-ran"), "stdout:\n{stdout}");
-  assert!(project.join("target/dev/tests/first_test").is_file());
-  assert!(!project.join("target/dev/tests/second_test").exists());
+  assert!(project.join("target/dev/tests").join(exe_name("first_test")).is_file());
+  assert!(!project.join("target/dev/tests").join(exe_name("second_test")).exists());
 
   let output = jekt(&project)
     .args(["test", "--test", "first_test", "--", "--flag", "value"])

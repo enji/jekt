@@ -50,33 +50,33 @@ fn pkgconf_command(bin: &str, with_paths: &[PathBuf]) -> Result<Command, String>
   Ok(command)
 }
 
-fn pkgconf_failure_output(output: &std::process::Output) -> Option<String> {
-  let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+fn pkgconf_failure_output_parts(stdout: &[u8], stderr: &[u8]) -> Option<String> {
+  let stderr = String::from_utf8_lossy(stderr).trim().to_string();
   if !stderr.is_empty() {
     return Some(stderr);
   }
-  let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+  let stdout = String::from_utf8_lossy(stdout).trim().to_string();
   if !stdout.is_empty() {
     return Some(format!("stdout: {stdout}"));
   }
   None
 }
 
-fn pkgconf_failure_status(output: &std::process::Output) -> String {
-  output.status.code().map_or_else(|| "signal".to_string(), |code| code.to_string())
+fn pkgconf_failure_status_parts(code: Option<i32>) -> String {
+  code.map_or_else(|| "signal".to_string(), |code| code.to_string())
 }
 
-fn pkgconf_failure_detail(output: &std::process::Output) -> String {
-  if let Some(detail) = pkgconf_failure_output(output) {
+fn pkgconf_failure_detail_parts(stdout: &[u8], stderr: &[u8], code: Option<i32>) -> String {
+  if let Some(detail) = pkgconf_failure_output_parts(stdout, stderr) {
     return detail;
   }
-  format!("no output (exit status {})", pkgconf_failure_status(output))
+  format!("no output (exit status {})", pkgconf_failure_status_parts(code))
 }
 
-fn format_pkgconf_failure(action: &str, targets: &[String], output: &std::process::Output) -> String {
+fn format_pkgconf_failure_parts(action: &str, targets: &[String], stdout: &[u8], stderr: &[u8], code: Option<i32>) -> String {
   let joined = targets.join(" ");
-  let status = pkgconf_failure_status(output);
-  if let Some(detail) = pkgconf_failure_output(output) {
+  let status = pkgconf_failure_status_parts(code);
+  if let Some(detail) = pkgconf_failure_output_parts(stdout, stderr) {
     return format!("{action} failed for '{joined}' (exit status {status}): {detail}");
   }
   let hint = if targets.iter().any(|target| target.len() == 1) {
@@ -85,6 +85,14 @@ fn format_pkgconf_failure(action: &str, targets: &[String], output: &std::proces
     ""
   };
   format!("{action} failed for '{joined}': no output (exit status {status}){hint}")
+}
+
+fn pkgconf_failure_detail(output: &std::process::Output) -> String {
+  pkgconf_failure_detail_parts(&output.stdout, &output.stderr, output.status.code())
+}
+
+fn format_pkgconf_failure(action: &str, targets: &[String], output: &std::process::Output) -> String {
+  format_pkgconf_failure_parts(action, targets, &output.stdout, &output.stderr, output.status.code())
 }
 
 fn run_pkgconf(bin: &str, with_paths: &[PathBuf], args: &[&str], context: &str) -> Result<std::process::Output, String> {
@@ -685,13 +693,16 @@ pub(crate) fn write_install_pc_file(
 
 #[cfg(test)]
 mod tests {
+  #[cfg(unix)]
   use std::fs;
   use std::path::{Path, PathBuf};
 
   use super::*;
 
+  #[cfg(unix)]
   struct TempDir(PathBuf);
 
+  #[cfg(unix)]
   impl TempDir {
     fn new(tag: &str) -> Self {
       let nanos = std::time::SystemTime::now()
@@ -709,12 +720,14 @@ mod tests {
     }
   }
 
+  #[cfg(unix)]
   impl Drop for TempDir {
     fn drop(&mut self) {
       let _ = fs::remove_dir_all(&self.0);
     }
   }
 
+  #[cfg(unix)]
   fn write_file(path: &Path, contents: &str) {
     if let Some(parent) = path.parent() {
       fs::create_dir_all(parent).expect("create parent dir");
@@ -726,20 +739,15 @@ mod tests {
     items.iter().map(|item| (*item).to_string()).collect()
   }
 
+  #[cfg(unix)]
   fn write_file_with_mode(path: &Path, contents: &str, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
     write_file(path, contents);
-    #[cfg(unix)]
-    {
-      use std::os::unix::fs::PermissionsExt;
-      fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("set permissions");
-    }
-    #[cfg(not(unix))]
-    {
-      let _ = mode;
-    }
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("set permissions");
   }
 
   #[test]
+  #[cfg(unix)]
   fn is_executable_file_checks_file_type_and_permissions() {
     let tmp = TempDir::new("executable-file");
     let executable = tmp.path().join("run.sh");
@@ -756,6 +764,7 @@ mod tests {
   }
 
   #[test]
+  #[cfg(unix)]
   fn find_in_path_handles_slash_paths_without_mutating_path() {
     let tmp = TempDir::new("find-in-path");
     let executable = tmp.path().join("tool-exe");
@@ -937,20 +946,12 @@ mod tests {
 
   #[test]
   fn pkgconf_failure_fallback_preserves_context_when_stderr_is_empty() {
-    use std::os::unix::process::ExitStatusExt;
-    let output = std::process::Output {
-      status: std::process::ExitStatus::from_raw(1 << 8),
-      stdout: b"stdout diagnostic".to_vec(),
-      stderr: Vec::new(),
-    };
-    assert_eq!(pkgconf_failure_detail(&output), "stdout: stdout diagnostic");
-    let empty = std::process::Output {
-      status: std::process::ExitStatus::from_raw(1 << 8),
-      stdout: Vec::new(),
-      stderr: Vec::new(),
-    };
-    assert_eq!(pkgconf_failure_detail(&empty), "no output (exit status 1)");
-    let message = format_pkgconf_failure("pkgconf --cflags", &["demo".to_string()], &empty);
+    assert_eq!(
+      pkgconf_failure_detail_parts(b"stdout diagnostic", &[], Some(1)),
+      "stdout: stdout diagnostic"
+    );
+    assert_eq!(pkgconf_failure_detail_parts(&[], &[], Some(1)), "no output (exit status 1)");
+    let message = format_pkgconf_failure_parts("pkgconf --cflags", &["demo".to_string()], &[], &[], Some(1));
     assert_eq!(message, "pkgconf --cflags failed for 'demo': no output (exit status 1)");
     assert_eq!(message.matches("exit status").count(), 1, "{message}");
     assert!(!message.contains("hint"), "{message}");
@@ -958,26 +959,15 @@ mod tests {
 
   #[test]
   fn pkgconf_failure_hints_at_single_character_module_names() {
-    use std::os::unix::process::ExitStatusExt;
-    let empty = std::process::Output {
-      status: std::process::ExitStatus::from_raw(1 << 8),
-      stdout: Vec::new(),
-      stderr: Vec::new(),
-    };
     let hint = "(hint: some pkgconf versions silently reject 1-character module names; try a name with 2+ characters)";
-    let single = format_pkgconf_failure("pkgconf --cflags", &["c".to_string()], &empty);
+    let single = format_pkgconf_failure_parts("pkgconf --cflags", &["c".to_string()], &[], &[], Some(1));
     assert_eq!(
       single,
       format!("pkgconf --cflags failed for 'c': no output (exit status 1) {hint}")
     );
-    let multi = format_pkgconf_failure("pkgconf --cflags", &["core".to_string()], &empty);
+    let multi = format_pkgconf_failure_parts("pkgconf --cflags", &["core".to_string()], &[], &[], Some(1));
     assert_eq!(multi, "pkgconf --cflags failed for 'core': no output (exit status 1)");
-    let with_stderr = std::process::Output {
-      status: std::process::ExitStatus::from_raw(1 << 8),
-      stdout: Vec::new(),
-      stderr: b"Package c not found".to_vec(),
-    };
-    let reported = format_pkgconf_failure("pkgconf --cflags", &["c".to_string()], &with_stderr);
+    let reported = format_pkgconf_failure_parts("pkgconf --cflags", &["c".to_string()], &[], b"Package c not found", Some(1));
     assert_eq!(
       reported,
       "pkgconf --cflags failed for 'c' (exit status 1): Package c not found"

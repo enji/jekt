@@ -1,8 +1,11 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+mod common;
+use common::exe_name;
 
 static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
 
@@ -55,6 +58,18 @@ fn require_tools(test_name: &str, tools: &[&str]) -> bool {
     return false;
   }
   true
+}
+
+fn join_destdir(destdir: &Path, prefix: &Path) -> PathBuf {
+  let mut out = destdir.to_path_buf();
+  for component in prefix.components() {
+    match component {
+      Component::RootDir | Component::Prefix(_) | Component::CurDir => {}
+      Component::Normal(part) => out.push(part),
+      Component::ParentDir => out.push(".."),
+    }
+  }
+  out
 }
 
 fn jekt(cwd: &Path) -> Command {
@@ -110,11 +125,12 @@ fn uninstall_binary_from_default_home_prefix() {
   let install_output = jekt(&project).arg("install").env("HOME", &home).output().expect("install project");
   assert_success("jekt install", &install_output);
   let prefix_bin = home.join(".jekt/bin");
-  assert!(prefix_bin.join("uninstallbin").is_file());
+  let installed = prefix_bin.join(exe_name("uninstallbin"));
+  assert!(installed.is_file());
 
   let output = jekt(&project).arg("uninstall").env("HOME", &home).output().expect("uninstall project");
   assert_success("jekt uninstall", &output);
-  assert!(!prefix_bin.join("uninstallbin").exists());
+  assert!(!installed.exists());
   assert!(prefix_bin.is_dir());
 }
 
@@ -134,7 +150,7 @@ fn uninstall_static_lib_project_prunes_headers_and_keeps_skeleton() {
   assert!(prefix.join("include/uninstalllib/pub.hh").is_file());
   assert!(prefix.join("lib/libuninstalllib.a").is_file());
   assert!(prefix.join("lib/pkgconfig/uninstalllib.pc").is_file());
-  assert!(prefix.join("bin/tool").is_file());
+  assert!(prefix.join("bin").join(exe_name("tool")).is_file());
 
   let output = jekt(&project)
     .args(["uninstall", "--prefix"])
@@ -144,7 +160,7 @@ fn uninstall_static_lib_project_prunes_headers_and_keeps_skeleton() {
   assert_success("jekt uninstall", &output);
   assert!(!prefix.join("lib/libuninstalllib.a").exists());
   assert!(!prefix.join("lib/pkgconfig/uninstalllib.pc").exists());
-  assert!(!prefix.join("bin/tool").exists());
+  assert!(!prefix.join("bin").join(exe_name("tool")).exists());
   assert!(!prefix.join("include/uninstalllib/pub.hh").exists());
   assert!(!prefix.join("include/uninstalllib").exists());
   assert!(prefix.join("include").is_dir());
@@ -187,18 +203,20 @@ fn uninstall_prefix_destdir_and_destdir_override() {
   let tmp = TempDir::new("destdir");
   let project = tmp.path().join("project");
   write_bin_project(&project, "stageuninstall");
-  let prefix = "/opt/jekt-uninstall-test";
+  let prefix = tmp.path().join("opt/jekt-uninstall-test");
   let stage_env = tmp.path().join("stage-env");
   let install_output = jekt(&project)
-    .args(["install", "--prefix", prefix])
+    .args(["install", "--prefix"])
+    .arg(&prefix)
     .env("DESTDIR", &stage_env)
     .output()
     .expect("staged install");
   assert_success("staged install", &install_output);
-  let env_bin = stage_env.join("opt/jekt-uninstall-test/bin/stageuninstall");
+  let env_bin = join_destdir(&stage_env, &prefix).join("bin").join(exe_name("stageuninstall"));
   assert!(env_bin.is_file());
   let output = jekt(&project)
-    .args(["uninstall", "--prefix", prefix])
+    .args(["uninstall", "--prefix"])
+    .arg(&prefix)
     .env("DESTDIR", &stage_env)
     .output()
     .expect("staged uninstall");
@@ -208,16 +226,20 @@ fn uninstall_prefix_destdir_and_destdir_override() {
   let stage_cli = tmp.path().join("stage-cli");
   let stage_ignored = tmp.path().join("stage-ignored");
   let install_output = jekt(&project)
-    .args(["install", "--prefix", prefix, "--destdir"])
+    .args(["install", "--prefix"])
+    .arg(&prefix)
+    .arg("--destdir")
     .arg(&stage_cli)
     .env("DESTDIR", &stage_ignored)
     .output()
     .expect("cli staged install");
   assert_success("cli staged install", &install_output);
-  let cli_bin = stage_cli.join("opt/jekt-uninstall-test/bin/stageuninstall");
+  let cli_bin = join_destdir(&stage_cli, &prefix).join("bin").join(exe_name("stageuninstall"));
   assert!(cli_bin.is_file());
   let output = jekt(&project)
-    .args(["uninstall", "--prefix", prefix, "--destdir"])
+    .args(["uninstall", "--prefix"])
+    .arg(&prefix)
+    .arg("--destdir")
     .arg(&stage_cli)
     .env("DESTDIR", &stage_ignored)
     .output()
@@ -246,8 +268,8 @@ fn uninstall_bin_filter_and_unknown_bin() {
   let prefix = tmp.path().join("prefix");
   let install_output = jekt(&project).args(["install", "--prefix"]).arg(&prefix).output().expect("install project");
   assert_success("jekt install", &install_output);
-  let tool = prefix.join("bin/tool");
-  let other = prefix.join("bin/other");
+  let tool = prefix.join("bin").join(exe_name("tool"));
+  let other = prefix.join("bin").join(exe_name("other"));
   let lib = prefix.join("lib/libuninstallfilter.a");
   let header = prefix.join("include/uninstallfilter/pub.hh");
   let pc = prefix.join("lib/pkgconfig/uninstallfilter.pc");
@@ -291,7 +313,7 @@ fn uninstall_dry_run_keeps_files() {
   let prefix = tmp.path().join("prefix");
   let install_output = jekt(&project).args(["install", "--prefix"]).arg(&prefix).output().expect("install project");
   assert_success("jekt install", &install_output);
-  let bin = prefix.join("bin/dryuninstall");
+  let bin = prefix.join("bin").join(exe_name("dryuninstall"));
   let output = jekt(&project)
     .args(["uninstall", "--prefix"])
     .arg(&prefix)
@@ -315,7 +337,7 @@ fn uninstall_is_idempotent() {
   let prefix = tmp.path().join("prefix");
   let install_output = jekt(&project).args(["install", "--prefix"]).arg(&prefix).output().expect("install project");
   assert_success("jekt install", &install_output);
-  let bin = prefix.join("bin/idempotentuninstall");
+  let bin = prefix.join("bin").join(exe_name("idempotentuninstall"));
 
   let output = jekt(&project).args(["uninstall", "--prefix"]).arg(&prefix).output().expect("uninstall project");
   assert_success("jekt uninstall", &output);

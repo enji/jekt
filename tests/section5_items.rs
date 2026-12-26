@@ -5,6 +5,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{fs, thread};
 
+mod common;
+#[cfg(not(windows))]
+use common::exe_name;
+
 static NEXT_TEMP_ID: AtomicUsize = AtomicUsize::new(0);
 
 struct TempDir {
@@ -149,37 +153,48 @@ fn rpath_escaping_and_binary_runpath() {
   assert_success("jekt generate --release (rpath)", &output);
   let ninja_path = project_dir.join("target/release/build.ninja");
   let ninja = fs::read_to_string(&ninja_path).expect("read build.ninja for rpath");
+  #[cfg(not(windows))]
   assert!(
     ninja.contains("'-Wl,-rpath,$$ORIGIN'"),
     "expected escaped rpath flag in build.ninja:\n{ninja}"
   );
-
-  let missing_build_tools: Vec<&str> = ["g++", "readelf"].into_iter().filter(|tool| !command_available(tool)).collect();
-  if !missing_build_tools.is_empty() {
-    skip(
-      test_name,
-      &format!(
-        "binary rpath check skipped; missing required tools: {}",
-        missing_build_tools.join(", ")
-      ),
-    );
-    return;
-  }
-
-  let output = jekt(&project_dir).args(["build", "--release"]).output().expect("run jekt build");
-  assert_success("jekt build --release (rpath)", &output);
-  let binary = project_dir.join("target/release/rpath_app");
-  let output = Command::new("readelf").arg("-d").arg(&binary).output().expect("run readelf");
-  assert_success("readelf -d", &output);
-  let readelf_out = String::from_utf8_lossy(&output.stdout);
-  let has_origin = readelf_out
-    .lines()
-    .filter(|line| line.contains("(RPATH)") || line.contains("(RUNPATH)"))
-    .any(|line| line.contains("$ORIGIN"));
+  #[cfg(windows)]
   assert!(
-    has_origin,
-    "expected $ORIGIN in RPATH/RUNPATH, readelf output:\n{readelf_out}"
+    !ninja.contains("-Wl,-rpath"),
+    "rpath must not be emitted on Windows:\n{ninja}"
   );
+
+  #[cfg(not(windows))]
+  {
+    let missing_build_tools: Vec<&str> = ["g++", "readelf"].into_iter().filter(|tool| !command_available(tool)).collect();
+    if !missing_build_tools.is_empty() {
+      skip(
+        test_name,
+        &format!(
+          "binary rpath check skipped; missing required tools: {}",
+          missing_build_tools.join(", ")
+        ),
+      );
+      return;
+    }
+
+    let output = jekt(&project_dir).args(["build", "--release"]).output().expect("run jekt build");
+    assert_success("jekt build --release (rpath)", &output);
+    let binary = project_dir.join("target/release").join(exe_name("rpath_app"));
+    let output = Command::new("readelf").arg("-d").arg(&binary).output().expect("run readelf");
+    assert_success("readelf -d", &output);
+    let readelf_out = String::from_utf8_lossy(&output.stdout);
+    let has_origin = readelf_out
+      .lines()
+      .filter(|line| line.contains("(RPATH)") || line.contains("(RUNPATH)"))
+      .any(|line| line.contains("$ORIGIN"));
+    assert!(
+      has_origin,
+      "expected $ORIGIN in RPATH/RUNPATH, readelf output:\n{readelf_out}"
+    );
+  }
+  #[cfg(windows)]
+  let _ = test_name;
 }
 
 #[test]

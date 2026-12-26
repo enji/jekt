@@ -1040,17 +1040,11 @@ mod tests {
     fs::write(path, contents).expect("write temp file");
   }
 
+  #[cfg(unix)]
   fn write_file_with_mode(path: &Path, contents: &str, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
     write_file(path, contents);
-    #[cfg(unix)]
-    {
-      use std::os::unix::fs::PermissionsExt;
-      fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("set permissions");
-    }
-    #[cfg(not(unix))]
-    {
-      let _ = mode;
-    }
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("set permissions");
   }
 
   fn minimal_manifest(extra: &str) -> String {
@@ -1250,6 +1244,7 @@ mod tests {
   }
 
   #[test]
+  #[cfg(unix)]
   fn examples_and_tests_inline_moc_edges_use_dev_includes_and_implicit_deps() {
     let tmp = TempDir::new("qt-inline-edges");
     let project = tmp.path().join("project");
@@ -1341,6 +1336,7 @@ devpkg = ">= 1.0"
   }
 
   #[test]
+  #[cfg(unix)]
   fn header_moc_inlining_suppresses_standalone_and_merges_inline_outputs() {
     let tmp = TempDir::new("qt-header-inline");
     let project = tmp.path().join("project");
@@ -1430,6 +1426,7 @@ modules = ["Core"]
   }
 
   #[test]
+  #[cfg(unix)]
   fn qt_targets_compile_with_single_fpic_flag_for_sources_and_generated_moc() {
     let tmp = TempDir::new("qt-fpic");
     let project = tmp.path().join("project");

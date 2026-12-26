@@ -1,5 +1,4 @@
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -82,7 +81,9 @@ fn output_text(output: &Output) -> String {
   )
 }
 
+#[cfg(unix)]
 fn write_fake_pkgconf(path: &Path) {
+  use std::os::unix::fs::PermissionsExt;
   write_file(
     path,
     r#"#!/bin/sh
@@ -116,7 +117,9 @@ fn pkg_add_tables_comments_special_keys_and_duplicates() {
     &manifest_path,
     "[package]\nname = \"editapp\"\n\n# keep top comment\n[dependencies]\nfoo = \">= 1.0\"\n",
   );
+  #[cfg(unix)]
   let fake = tmp.path().join("fake-pkgconf");
+  #[cfg(unix)]
   write_fake_pkgconf(&fake);
 
   let output = jekt(&project).args(["pkg-add", "zlib", "--no-verify"]).output().expect("pkg-add zlib");
@@ -166,10 +169,10 @@ fn pkg_add_tables_comments_special_keys_and_duplicates() {
     .expect("cross-table conflict");
   assert!(!conflict.status.success());
   assert!(output_text(&conflict).contains("[dependencies]"));
-  let _ = fake;
 }
 
 #[test]
+#[cfg(unix)]
 fn pkg_add_non_semver_and_explicit_requirements() {
   let tmp = TempDir::new("versions");
   let project = tmp.path().join("project");

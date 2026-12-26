@@ -4,6 +4,13 @@ use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod common;
+use common::{find_on_path, norm_path};
+
+fn ninja_escaped(path: &Path) -> String {
+  common::ninja_path(path)
+}
+
 static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
 
 struct TempDir {
@@ -36,33 +43,6 @@ fn write_file(path: &Path, contents: &str) {
     fs::create_dir_all(parent).expect("create parent directory");
   }
   fs::write(path, contents).expect("write temp file");
-}
-
-fn is_executable(path: &Path) -> bool {
-  #[cfg(unix)]
-  {
-    use std::os::unix::fs::PermissionsExt;
-    path.is_file() && fs::metadata(path).map(|meta| meta.permissions().mode() & 0o111 != 0).unwrap_or(false)
-  }
-  #[cfg(not(unix))]
-  {
-    path.is_file()
-  }
-}
-
-fn find_on_path(name: &str) -> Option<PathBuf> {
-  if name.contains('/') {
-    let path = PathBuf::from(name);
-    return is_executable(&path).then_some(path);
-  }
-  let path_var = std::env::var_os("PATH")?;
-  for dir in std::env::split_paths(&path_var) {
-    let candidate = dir.join(name);
-    if is_executable(&candidate) {
-      return Some(candidate);
-    }
-  }
-  None
 }
 
 fn find_any_on_path(names: &[&str]) -> Option<PathBuf> {
@@ -180,12 +160,13 @@ fn find_compile_edge<'a>(ninja: &'a str, source_rel: &str) -> &'a str {
 
 fn assert_implicit_moc_edge(ninja: &str, source_rel: &str, moc_path: &Path) {
   let edge = find_compile_edge(ninja, source_rel);
+  let moc_ninja = ninja_escaped(moc_path);
   assert!(
-    edge.contains(&format!(" | {}", moc_path.display())),
+    edge.contains(&format!(" | {moc_ninja}")),
     "missing implicit moc dep for {source_rel}: {edge}"
   );
   assert!(
-    !edge.contains(&format!(" || {}", moc_path.display())),
+    !edge.contains(&format!(" || {moc_ninja}")),
     "moc dep must not be order-only for {source_rel}: {edge}"
   );
   let moc_dir = moc_path.parent().expect("moc path parent");
@@ -197,7 +178,7 @@ fn assert_implicit_moc_edge(ninja: &str, source_rel: &str, moc_path: &Path) {
     "unexpected include line: {includes_line}"
   );
   assert!(
-    includes_line.contains(&format!("-I{}", moc_dir.display())),
+    includes_line.contains(&format!("-I{}", norm_path(moc_dir))),
     "missing per-source moc include for {source_rel}: {includes_line}"
   );
 }
@@ -218,7 +199,7 @@ fn example_inline_moc_builds_runs_and_updates_compile_commands() {
   let ninja = fs::read_to_string(project.join("target/dev/build.ninja")).expect("read build.ninja");
   let moc_path = project.join("target/dev/qt/moc_inline/examples_demo/demo.moc");
   assert!(
-    ninja.contains(&format!("build {}: qt_moc_", moc_path.display())),
+    ninja.contains(&format!("build {}: qt_moc_", ninja_escaped(&moc_path))),
     "missing inline moc edge:\n{ninja}"
   );
   assert_implicit_moc_edge(&ninja, "examples/demo.cpp", &moc_path);
@@ -230,7 +211,7 @@ fn example_inline_moc_builds_runs_and_updates_compile_commands() {
     .unwrap_or_else(|| panic!("missing compile_commands entry:\n{compdb}"));
   let moc_dir = moc_path.parent().expect("moc parent");
   assert!(
-    entry.contains(&format!("-I{}", moc_dir.display())),
+    entry.contains(&format!("-I{}", norm_path(moc_dir))),
     "missing compile_commands moc include:\n{entry}"
   );
   assert!(!compdb.contains("demo.moc"), "unexpected .moc TU entry:\n{compdb}");
@@ -303,8 +284,8 @@ fn same_stem_examples_and_tests_use_distinct_moc_outputs() {
   let example_moc = project.join("target/dev/qt/moc_inline/examples_demo/demo.moc");
   let test_moc = project.join("target/dev/qt/moc_inline/tests_demo/demo.moc");
   assert_ne!(example_moc, test_moc);
-  assert!(ninja.contains(&format!("build {}: qt_moc_", example_moc.display())));
-  assert!(ninja.contains(&format!("build {}: qt_moc_", test_moc.display())));
+  assert!(ninja.contains(&format!("build {}: qt_moc_", ninja_escaped(&example_moc))));
+  assert!(ninja.contains(&format!("build {}: qt_moc_", ninja_escaped(&test_moc))));
   assert_implicit_moc_edge(&ninja, "examples/demo.cpp", &example_moc);
   assert_implicit_moc_edge(&ninja, "tests/demo.cpp", &test_moc);
 
@@ -336,7 +317,7 @@ fn warm_cache_adds_and_removes_example_inline_moc() {
   let plain_state = fs::read_to_string(&state_path).expect("read plain state");
   let plain_ninja = fs::read_to_string(&ninja_path).expect("read plain build.ninja");
   let moc_path = project.join("target/dev/qt/moc_inline/examples_demo/demo.moc");
-  assert!(!plain_ninja.contains(&moc_path.display().to_string()));
+  assert!(!plain_ninja.contains(&ninja_escaped(&moc_path)));
 
   write_file(&source, &example_source("WarmObject", "moc-ok", "demo"));
   let output = jekt(&project)
@@ -347,7 +328,7 @@ fn warm_cache_adds_and_removes_example_inline_moc() {
   let moc_state = fs::read_to_string(&state_path).expect("read moc state");
   let moc_ninja = fs::read_to_string(&ninja_path).expect("read moc build.ninja");
   assert_ne!(moc_state, plain_state);
-  assert!(moc_ninja.contains(&moc_path.display().to_string()));
+  assert!(moc_ninja.contains(&ninja_escaped(&moc_path)));
   assert_implicit_moc_edge(&moc_ninja, "examples/demo.cpp", &moc_path);
 
   write_file(
@@ -362,7 +343,7 @@ fn warm_cache_adds_and_removes_example_inline_moc() {
   let restored_state = fs::read_to_string(&state_path).expect("read restored state");
   let restored_ninja = fs::read_to_string(&ninja_path).expect("read restored build.ninja");
   assert_eq!(restored_state, plain_state);
-  assert!(!restored_ninja.contains(&moc_path.display().to_string()));
+  assert!(!restored_ninja.contains(&ninja_escaped(&moc_path)));
 }
 
 #[test]
@@ -396,14 +377,14 @@ fn pimpl_header_moc_inline_suppresses_standalone_and_links() {
   let standalone = project.join("target/dev/qt/moc/moc_src_widget.cc");
   let inline_moc = project.join("target/dev/qt/moc_inline/src_widget/moc_widget.cpp");
   assert!(
-    !ninja.contains(&standalone.display().to_string()),
+    !ninja.contains(&ninja_escaped(&standalone)),
     "standalone moc must be suppressed:\n{ninja}"
   );
   assert!(
     ninja.contains(&format!(
       "build {}: qt_moc_qthdr {}",
-      inline_moc.display(),
-      project.join("src/widget.h").display()
+      ninja_escaped(&inline_moc),
+      ninja_escaped(&project.join("src/widget.h"))
     )),
     "missing header inline edge:\n{ninja}"
   );
@@ -411,7 +392,7 @@ fn pimpl_header_moc_inline_suppresses_standalone_and_links() {
   let compdb = fs::read_to_string(project.join("target/dev/compile_commands.json")).expect("read compdb");
   let entry = compdb.split('{').find(|chunk| chunk.contains("src/widget.cpp")).expect("widget compile entry");
   assert!(
-    entry.contains(&format!("-I{}", inline_moc.parent().expect("moc dir").display())),
+    entry.contains(&format!("-I{}", norm_path(inline_moc.parent().expect("moc dir")))),
     "missing moc include in compdb: {entry}"
   );
   assert!(
@@ -457,12 +438,12 @@ fn same_stem_header_and_cpp_and_two_header_mocs_build_live() {
   let ninja = fs::read_to_string(same.join("target/dev/build.ninja")).expect("read same ninja");
   let widget_moc = same.join("target/dev/qt/moc_inline/src_widget/widget.moc");
   let header_moc = same.join("target/dev/qt/moc_inline/src_widget/moc_widget.cpp");
-  assert!(!ninja.contains(&same.join("target/dev/qt/moc/moc_src_widget.cc").display().to_string()));
-  assert!(ninja.contains(&format!("build {}: qt_moc_", widget_moc.display())));
-  assert!(ninja.contains(&format!("build {}: qt_moc_", header_moc.display())));
+  assert!(!ninja.contains(&ninja_escaped(&same.join("target/dev/qt/moc/moc_src_widget.cc"))));
+  assert!(ninja.contains(&format!("build {}: qt_moc_", ninja_escaped(&widget_moc))));
+  assert!(ninja.contains(&format!("build {}: qt_moc_", ninja_escaped(&header_moc))));
   let edge = find_compile_edge(&ninja, "src/widget.cpp");
   assert!(
-    edge.contains(&format!(" | {} {}", header_moc.display(), widget_moc.display())),
+    edge.contains(&format!(" | {} {}", ninja_escaped(&header_moc), ninja_escaped(&widget_moc))),
     "unexpected same-stem edge: {edge}"
   );
 
@@ -490,11 +471,11 @@ fn same_stem_header_and_cpp_and_two_header_mocs_build_live() {
   let b_moc = two.join("target/dev/qt/moc_inline/src_ab/moc_b.cpp");
   let edge = find_compile_edge(&ninja, "src/ab.cpp");
   assert!(
-    edge.contains(&format!(" | {} {}", a_moc.display(), b_moc.display())),
+    edge.contains(&format!(" | {} {}", ninja_escaped(&a_moc), ninja_escaped(&b_moc))),
     "unexpected two-header edge: {edge}"
   );
-  assert!(!ninja.contains(&two.join("target/dev/qt/moc/moc_src_a.cc").display().to_string()));
-  assert!(!ninja.contains(&two.join("target/dev/qt/moc/moc_src_b.cc").display().to_string()));
+  assert!(!ninja.contains(&ninja_escaped(&two.join("target/dev/qt/moc/moc_src_a.cc"))));
+  assert!(!ninja.contains(&ninja_escaped(&two.join("target/dev/qt/moc/moc_src_b.cc"))));
 }
 
 #[test]
@@ -536,19 +517,19 @@ fn path_qualified_and_same_directory_header_mocs_resolve_live() {
   let qualified_moc = project.join("target/dev/qt/moc_inline/src_use_sub/sub/moc_widget.cpp");
   assert!(ninja.contains(&format!(
     "build {}: qt_moc_qtqual {}",
-    same_dir_moc.display(),
-    project.join("src/a/widget.h").display()
+    ninja_escaped(&same_dir_moc),
+    ninja_escaped(&project.join("src/a/widget.h"))
   )));
   assert!(ninja.contains(&format!(
     "build {}: qt_moc_qtqual {}",
-    qualified_moc.display(),
-    project.join("src/sub/widget.h").display()
+    ninja_escaped(&qualified_moc),
+    ninja_escaped(&project.join("src/sub/widget.h"))
   )));
-  assert!(!ninja.contains(&project.join("target/dev/qt/moc/moc_src_a_widget.cc").display().to_string()));
-  assert!(!ninja.contains(&project.join("target/dev/qt/moc/moc_src_sub_widget.cc").display().to_string()));
-  assert!(ninja.contains(&project.join("target/dev/qt/moc/moc_src_b_widget.cc").display().to_string()));
+  assert!(!ninja.contains(&ninja_escaped(&project.join("target/dev/qt/moc/moc_src_a_widget.cc"))));
+  assert!(!ninja.contains(&ninja_escaped(&project.join("target/dev/qt/moc/moc_src_sub_widget.cc"))));
+  assert!(ninja.contains(&ninja_escaped(&project.join("target/dev/qt/moc/moc_src_b_widget.cc"))));
   assert_implicit_moc_edge(&ninja, "src/a/use.cpp", &same_dir_moc);
-  assert!(find_compile_edge(&ninja, "src/use_sub.cpp").contains(&format!(" | {}", qualified_moc.display())));
+  assert!(find_compile_edge(&ninja, "src/use_sub.cpp").contains(&format!(" | {}", ninja_escaped(&qualified_moc))));
 }
 
 #[test]
@@ -584,7 +565,7 @@ fn comment_and_raw_string_moc_includes_do_not_suppress_or_trigger() {
   let ninja = fs::read_to_string(project.join("target/dev/build.ninja")).expect("read ninja");
   let standalone = project.join("target/dev/qt/moc/moc_src_widget.cc");
   assert!(
-    ninja.contains(&standalone.display().to_string()),
+    ninja.contains(&ninja_escaped(&standalone)),
     "standalone header MOC must remain:\n{ninja}"
   );
   assert!(!ninja.contains("moc_inline/src_widget/moc_widget.cpp"));
@@ -683,15 +664,15 @@ fn warm_cache_toggles_header_moc_inline_and_standalone_outputs() {
   let standalone = project.join("target/dev/qt/moc/moc_src_widget.cc");
   let inline_moc = project.join("target/dev/qt/moc_inline/src_widget/moc_widget.cpp");
   let initial_ninja = fs::read_to_string(&ninja_path).expect("read initial ninja");
-  assert!(initial_ninja.contains(&standalone.display().to_string()));
-  assert!(!initial_ninja.contains(&inline_moc.display().to_string()));
+  assert!(initial_ninja.contains(&ninja_escaped(&standalone)));
+  assert!(!initial_ninja.contains(&ninja_escaped(&inline_moc)));
 
   write_file(&cpp, &format!("{base_cpp}#include \"moc_widget.cpp\"\n"));
   let output = jekt(&project).arg("build").output().expect("inline header MOC build");
   assert_success("inline header MOC build", &output);
   let inline_ninja = fs::read_to_string(&ninja_path).expect("read inline ninja");
-  assert!(!inline_ninja.contains(&standalone.display().to_string()));
-  assert!(inline_ninja.contains(&inline_moc.display().to_string()));
+  assert!(!inline_ninja.contains(&ninja_escaped(&standalone)));
+  assert!(inline_ninja.contains(&ninja_escaped(&inline_moc)));
   assert_implicit_moc_edge(&inline_ninja, "src/widget.cpp", &inline_moc);
   let run = jekt(&project).arg("run").output().expect("run warm header project");
   assert_success("warm header inline run", &run);
@@ -700,8 +681,8 @@ fn warm_cache_toggles_header_moc_inline_and_standalone_outputs() {
   let output = jekt(&project).arg("build").output().expect("restored header MOC build");
   assert_success("restored header MOC build", &output);
   let restored_ninja = fs::read_to_string(&ninja_path).expect("read restored ninja");
-  assert!(restored_ninja.contains(&standalone.display().to_string()));
-  assert!(!restored_ninja.contains(&inline_moc.display().to_string()));
+  assert!(restored_ninja.contains(&ninja_escaped(&standalone)));
+  assert!(!restored_ninja.contains(&ninja_escaped(&inline_moc)));
 }
 
 #[test]
@@ -735,14 +716,14 @@ fn nested_shared_src_bin_sub_can_inline_header_moc_with_binary_entry() {
   let standalone = project.join("target/dev/qt/moc/moc_src_widget.cc");
   let inline_moc = project.join("target/dev/qt/moc_inline/src_bin_sub_widget/moc_widget.cpp");
   assert!(
-    !ninja.contains(&standalone.display().to_string()),
+    !ninja.contains(&ninja_escaped(&standalone)),
     "standalone header MOC must be suppressed:\n{ninja}"
   );
   assert!(
     ninja.contains(&format!(
       "build {}: qt_moc_qtnest {}",
-      inline_moc.display(),
-      project.join("src/widget.h").display()
+      ninja_escaped(&inline_moc),
+      ninja_escaped(&project.join("src/widget.h"))
     )),
     "missing nested shared inline edge:\n{ninja}"
   );

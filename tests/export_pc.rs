@@ -4,6 +4,9 @@ use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod common;
+use common::exe_name;
+
 static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
 
 struct TempDir {
@@ -162,7 +165,7 @@ fn hybrid_without_table_generates_pc_and_bin_filter_installs_only_binary() {
     .output()
     .expect("install hybrid --bin");
   assert_success("install hybrid --bin", &install);
-  assert!(prefix.join("bin/hybrid").is_file());
+  assert!(prefix.join("bin").join(exe_name("hybrid")).is_file());
   assert!(!prefix.join("lib/pkgconfig/hybrid.pc").exists());
   assert!(!prefix.join("lib/libhybrid.a").exists());
 }

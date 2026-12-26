@@ -1,4 +1,5 @@
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -67,6 +68,7 @@ fn path_exists(path: &Path) -> bool {
 }
 
 #[test]
+#[cfg(unix)]
 fn clean_full_removes_target_and_compile_commands_symlink() {
   let tmp = TempDir::new("full");
   let project = tmp.path().join("project");
@@ -86,6 +88,7 @@ fn clean_full_removes_target_and_compile_commands_symlink() {
 }
 
 #[test]
+#[cfg(unix)]
 fn clean_profile_dev_removes_only_dev_and_matching_symlink() {
   let tmp = TempDir::new("profile-dev");
   let project = tmp.path().join("project");
@@ -149,6 +152,42 @@ fn clean_preserves_regular_compile_commands_file() {
 }
 
 #[test]
+#[cfg(windows)]
+fn clean_windows_removes_matching_compile_commands_copy() {
+  let tmp = TempDir::new("windows-copy");
+  let project = tmp.path().join("project");
+  make_project(&project);
+  write_file(&project.join("target/dev/build.ninja"), "dev\n");
+  write_file(&project.join("target/dev/compile_commands.json"), "[]\n");
+  write_file(&project.join("compile_commands.json"), "[]\n");
+
+  let output = jekt(&project).arg("clean").output().expect("run jekt clean");
+  assert_success("jekt clean (windows copy)", &output);
+  assert!(!path_exists(&project.join("target")));
+  assert!(!path_exists(&project.join("compile_commands.json")));
+}
+
+#[test]
+#[cfg(windows)]
+fn clean_windows_preserves_edited_compile_commands_copy() {
+  let tmp = TempDir::new("windows-edited");
+  let project = tmp.path().join("project");
+  make_project(&project);
+  write_file(&project.join("target/dev/build.ninja"), "dev\n");
+  write_file(&project.join("target/dev/compile_commands.json"), "[]\n");
+  write_file(&project.join("compile_commands.json"), "edited\n");
+
+  let output = jekt(&project).arg("clean").output().expect("run jekt clean");
+  assert_success("jekt clean (windows edited copy)", &output);
+  assert!(!path_exists(&project.join("target")));
+  assert_eq!(
+    fs::read_to_string(project.join("compile_commands.json")).expect("read root"),
+    "edited\n"
+  );
+}
+
+#[test]
+#[cfg(unix)]
 fn clean_dry_run_does_not_delete_files() {
   let tmp = TempDir::new("dry-run");
   let project = tmp.path().join("project");

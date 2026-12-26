@@ -4,6 +4,9 @@ use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod common;
+use common::{exe_candidates, find_on_path, is_executable, norm_path};
+
 static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
 
 struct TempDir {
@@ -38,33 +41,6 @@ fn write_file(path: &Path, contents: &str) {
   fs::write(path, contents).expect("write temp file");
 }
 
-fn is_executable(path: &Path) -> bool {
-  #[cfg(unix)]
-  {
-    use std::os::unix::fs::PermissionsExt;
-    path.is_file() && fs::metadata(path).map(|meta| meta.permissions().mode() & 0o111 != 0).unwrap_or(false)
-  }
-  #[cfg(not(unix))]
-  {
-    path.is_file()
-  }
-}
-
-fn find_on_path(name: &str) -> Option<PathBuf> {
-  if name.contains('/') {
-    let path = PathBuf::from(name);
-    return is_executable(&path).then_some(path);
-  }
-  let path_var = std::env::var_os("PATH")?;
-  for dir in std::env::split_paths(&path_var) {
-    let candidate = dir.join(name);
-    if is_executable(&candidate) {
-      return Some(candidate);
-    }
-  }
-  None
-}
-
 fn find_pkgconf() -> Option<String> {
   ["pkgconf", "pkg-config"].into_iter().find(|tool| find_on_path(tool).is_some()).map(str::to_string)
 }
@@ -83,9 +59,11 @@ fn qt6_variable(pkgconf: &str, var: &str) -> Option<PathBuf> {
 fn resolve_qt6_tool(pkgconf: &str, tool: &str) -> Option<PathBuf> {
   for var in ["libexecdir", "host_bins", "bindir"] {
     if let Some(dir) = qt6_variable(pkgconf, var) {
-      let candidate = dir.join(tool);
-      if is_executable(&candidate) {
-        return Some(candidate);
+      for candidate_name in exe_candidates(tool) {
+        let candidate = dir.join(candidate_name);
+        if is_executable(&candidate) {
+          return Some(candidate);
+        }
       }
     }
   }
@@ -222,14 +200,20 @@ int main(int argc, char** argv) {
   assert!(ninja.contains("-DQT_WIDGETS_LIB"), "missing Qt6Widgets cflags:\n{ninja}");
   assert!(ninja.contains("-lQt6Widgets"), "missing Qt6Widgets link flags:\n{ninja}");
   let cxxflags = ninja.lines().find(|line| line.starts_with("cxxflags = ")).expect("cxxflags line");
+  #[cfg(not(windows))]
   assert_eq!(
     cxxflags.matches("-fPIC").count(),
     1,
     "expected a single -fPIC in cxxflags: {cxxflags}"
   );
+  #[cfg(windows)]
+  assert!(
+    !cxxflags.contains("-fPIC"),
+    "unexpected -fPIC in Windows cxxflags: {cxxflags}"
+  );
   let moc_path = project.join("target/dev/qt/moc_inline/src_main/main.moc");
   assert!(
-    ninja.contains(&format!("build {}: qt_moc_", moc_path.display())),
+    ninja.contains(&format!("build {}: qt_moc_", norm_path(&moc_path))),
     "missing inline main.moc edge:\n{ninja}"
   );
 

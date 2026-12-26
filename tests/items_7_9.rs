@@ -1,9 +1,13 @@
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+mod common;
+use common::{exe_name, find_on_path, norm_path};
 
 static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
 
@@ -39,42 +43,27 @@ fn write_file(path: &Path, contents: &str) {
   fs::write(path, contents).expect("write temp file");
 }
 
+#[cfg(unix)]
 fn set_mode(path: &Path, mode: u32) {
   let mut permissions = fs::metadata(path).expect("read file metadata").permissions();
   permissions.set_mode(mode);
   fs::set_permissions(path, permissions).expect("set file permissions");
 }
 
+#[cfg(unix)]
 fn write_file_with_mode(path: &Path, contents: &str, mode: u32) {
   write_file(path, contents);
   set_mode(path, mode);
 }
 
+#[cfg(unix)]
 fn write_executable(path: &Path, contents: &str) {
   write_file_with_mode(path, contents, 0o755);
 }
 
+#[cfg(unix)]
 fn write_fake_tool(path: &Path) {
   write_executable(path, "#!/bin/sh\nexit 0\n");
-}
-
-fn is_executable(path: &Path) -> bool {
-  path.is_file() && fs::metadata(path).map(|meta| meta.permissions().mode() & 0o111 != 0).unwrap_or(false)
-}
-
-fn find_on_path(name: &str) -> Option<PathBuf> {
-  if name.contains('/') {
-    let path = PathBuf::from(name);
-    return is_executable(&path).then_some(path);
-  }
-  let path_var = std::env::var_os("PATH")?;
-  for dir in std::env::split_paths(&path_var) {
-    let candidate = dir.join(name);
-    if is_executable(&candidate) {
-      return Some(candidate);
-    }
-  }
-  None
 }
 
 fn find_any_on_path(names: &[&str]) -> Option<PathBuf> {
@@ -105,6 +94,7 @@ fn package_manifest(name: &str, extra: &str) -> String {
   format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nstd = \"c++17\"\nc-std = \"c17\"\n\n{extra}")
 }
 
+#[cfg(unix)]
 fn link_system_ninja(dir: &Path) -> bool {
   let Some(ninja) = find_on_path("ninja") else {
     return false;
@@ -117,6 +107,7 @@ fn link_system_ninja(dir: &Path) -> bool {
   true
 }
 
+#[cfg(unix)]
 fn write_fake_pkgconf(path: &Path) {
   write_executable(
     path,
@@ -155,6 +146,7 @@ fn write_qt_project(root: &Path, name: &str, qt_version: &str) {
 }
 
 #[test]
+#[cfg(unix)]
 fn item9_tool_lookup_without_which() {
   let test_name = "item9_tool_lookup_without_which";
   let tmp = TempDir::new("item9");
@@ -205,6 +197,7 @@ fn item9_tool_lookup_without_which() {
 }
 
 #[test]
+#[cfg(unix)]
 fn item7a_quoted_pkgconf_flags_build_and_run() {
   let test_name = "item7a_quoted_pkgconf_flags_build_and_run";
   let missing: Vec<&str> = ["g++", "ninja"].into_iter().filter(|tool| find_on_path(tool).is_none()).collect();
@@ -283,6 +276,7 @@ esac
 }
 
 #[test]
+#[cfg(unix)]
 fn item7a_unclosed_quote_reports_clean_error() {
   let tmp = TempDir::new("item7a-badquote");
   let project = tmp.path().join("project");
@@ -367,7 +361,7 @@ fn item7b_glob_excludes_and_cache_hit_consistency() {
     "examples/ok.cc",
   ] {
     assert!(
-      ninja.contains(&project.join(included).display().to_string()),
+      ninja.contains(&norm_path(&project.join(included))),
       "expected included path {included} in build.ninja"
     );
   }
@@ -379,7 +373,7 @@ fn item7b_glob_excludes_and_cache_hit_consistency() {
     "examples/skip_dir/main.cc",
   ] {
     assert!(
-      !ninja.contains(&project.join(excluded).display().to_string()),
+      !ninja.contains(&norm_path(&project.join(excluded))),
       "unexpected excluded path {excluded} in build.ninja"
     );
   }
@@ -405,7 +399,7 @@ fn item7b_glob_excludes_and_cache_hit_consistency() {
   let output = jekt(&project).args(["build", "--examples"]).output().expect("run jekt build --examples");
   assert_success("jekt build --examples (cache-hit excludes)", &output);
   assert!(
-    project.join("target/dev/examples/ok").is_file(),
+    project.join("target/dev/examples").join(exe_name("ok")).is_file(),
     "expected examples/ok target"
   );
   assert_eq!(
@@ -416,6 +410,7 @@ fn item7b_glob_excludes_and_cache_hit_consistency() {
 }
 
 #[test]
+#[cfg(unix)]
 fn item8_inline_moc_graph_and_fingerprint() {
   let test_name = "item8_inline_moc_graph_and_fingerprint";
   let tmp = TempDir::new("item8-graph");

@@ -4,6 +4,9 @@ use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod common;
+use common::exe_name;
+
 static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
 
 struct TempDir {
@@ -98,6 +101,7 @@ fn write_pc(dir: &Path, name: &str, version: &str, requires: &str) {
   );
 }
 
+#[cfg(unix)]
 fn write_fake_pkgconf(path: &Path) {
   use std::os::unix::fs::PermissionsExt;
 
@@ -261,7 +265,7 @@ fn locked_and_update_lock_follow_pc_drift_and_warm_cache() {
   assert_eq!(lock_text(&project), original_lock);
 
   if have_build_tools {
-    let built_binary = project.join("target/dev/driftapp");
+    let built_binary = project.join("target/dev").join(exe_name("driftapp"));
     if built_binary.exists() {
       let old_mtime = fs::metadata(&built_binary).expect("metadata").modified().ok();
       let output = jekt_with_paths(&project, &pc_dir)
@@ -625,6 +629,7 @@ fn locked_rejects_unqueryable_dependencies_before_generation() {
 }
 
 #[test]
+#[cfg(unix)]
 fn default_generate_skips_lock_creation_for_unqueryable_dependency() {
   if !require_pkgconf("default_generate_skips_lock_creation_for_unqueryable_dependency") {
     return;
@@ -660,6 +665,7 @@ fn default_generate_skips_lock_creation_for_unqueryable_dependency() {
 }
 
 #[test]
+#[cfg(unix)]
 fn default_generate_warns_and_preserves_existing_lock_for_unqueryable_dependency() {
   if !require_pkgconf("default_generate_warns_and_preserves_existing_lock_for_unqueryable_dependency") {
     return;

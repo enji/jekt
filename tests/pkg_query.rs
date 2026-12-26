@@ -1,5 +1,4 @@
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -39,7 +38,9 @@ fn write_file(path: &Path, contents: &str) {
   fs::write(path, contents).expect("write temp file");
 }
 
+#[cfg(unix)]
 fn write_executable(path: &Path, contents: &str) {
+  use std::os::unix::fs::PermissionsExt;
   write_file(path, contents);
   let mut permissions = fs::metadata(path).expect("metadata").permissions();
   permissions.set_mode(0o755);
@@ -72,6 +73,7 @@ fn assert_success(label: &str, output: &Output) {
   );
 }
 
+#[cfg(unix)]
 fn write_fake_pkgconf(path: &Path) {
   write_executable(
     path,
@@ -105,6 +107,7 @@ fn assert_no_build_writes(cwd: &Path) {
 }
 
 #[test]
+#[cfg(unix)]
 fn fake_pkgconf_pkg_list_and_with_path_order() {
   let tmp = TempDir::new("fake-list");
   let fake = tmp.path().join("fake-pkgconf");
@@ -148,6 +151,7 @@ fn fake_pkgconf_pkg_list_and_with_path_order() {
 }
 
 #[test]
+#[cfg(unix)]
 fn fake_pkgconf_pkg_search_behavior() {
   let tmp = TempDir::new("fake-search");
   let fake = tmp.path().join("fake-pkgconf");
@@ -197,6 +201,7 @@ fn fake_pkgconf_pkg_search_behavior() {
 }
 
 #[test]
+#[cfg(unix)]
 fn fake_pkgconf_pkg_info_and_missing() {
   let tmp = TempDir::new("fake-info");
   let fake = tmp.path().join("fake-pkgconf");
@@ -243,6 +248,7 @@ fn fake_pkgconf_pkg_info_and_missing() {
 }
 
 #[test]
+#[cfg(unix)]
 fn fake_pkgconf_manifest_lookup_and_explicit_override() {
   let tmp = TempDir::new("fake-override");
   let fake = tmp.path().join("fake-pkgconf");

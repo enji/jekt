@@ -4,6 +4,9 @@ use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod common;
+use common::{command_available, exe_candidates, exe_name, find_on_path, is_executable};
+
 static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
 
 struct TempDir {
@@ -58,43 +61,6 @@ fn assert_failure(label: &str, output: &Output) {
   );
 }
 
-fn command_available(name: &str) -> bool {
-  Command::new(name)
-    .arg("--version")
-    .stdout(Stdio::null())
-    .stderr(Stdio::null())
-    .status()
-    .map(|status| status.success())
-    .unwrap_or(false)
-}
-
-fn is_executable(path: &Path) -> bool {
-  #[cfg(unix)]
-  {
-    use std::os::unix::fs::PermissionsExt;
-    path.is_file() && fs::metadata(path).map(|meta| meta.permissions().mode() & 0o111 != 0).unwrap_or(false)
-  }
-  #[cfg(not(unix))]
-  {
-    path.is_file()
-  }
-}
-
-fn find_on_path(name: &str) -> Option<PathBuf> {
-  if name.contains('/') {
-    let path = PathBuf::from(name);
-    return is_executable(&path).then_some(path);
-  }
-  let path_var = std::env::var_os("PATH")?;
-  for dir in std::env::split_paths(&path_var) {
-    let candidate = dir.join(name);
-    if is_executable(&candidate) {
-      return Some(candidate);
-    }
-  }
-  None
-}
-
 fn tool_major_version(tool: &Path) -> Option<u32> {
   let output = Command::new(tool).arg("--version").output().ok()?;
   if !output.status.success() {
@@ -115,9 +81,11 @@ fn resolve_qt_tool(major: &str, tool: &str) -> Option<PathBuf> {
       {
         let dir = String::from_utf8_lossy(&output.stdout).trim().to_string();
         if !dir.is_empty() {
-          let candidate = PathBuf::from(dir).join(tool);
-          if is_executable(&candidate) && tool_major_version(&candidate) == major.parse().ok() {
-            return Some(candidate);
+          for candidate_name in exe_candidates(tool) {
+            let candidate = PathBuf::from(&dir).join(candidate_name);
+            if is_executable(&candidate) && tool_major_version(&candidate) == major.parse().ok() {
+              return Some(candidate);
+            }
           }
         }
       }
@@ -334,7 +302,7 @@ fn qt_app_templates_build_when_toolchain_available() {
     let project = tmp.path().join(template);
     let output = jekt(&project).arg("build").output().expect("run jekt build");
     assert_success(&format!("jekt build ({template})"), &output);
-    assert!(project.join("target/dev").join(template).is_file());
+    assert!(project.join("target/dev").join(exe_name(template)).is_file());
   }
 }
 
