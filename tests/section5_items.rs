@@ -230,6 +230,7 @@ fn regenerate_ninja_forwards_quoted_flags() {
   assert_success("jekt generate with forwarded flags", &output);
 
   let ninja_path = project_dir.join("target/dev/build.ninja");
+  let ninja_arg = PathBuf::from(common::norm_path(&ninja_path));
   let expected_command = "  command = $self_exe generate --profile 'dev' --force --pkgconf 'pkg$$conf path' --features 'foo,bar' --no-default-features --cc 'cc path' --cxx 'cxx'\\''tool'";
   let ninja = fs::read_to_string(&ninja_path).expect("read build.ninja after initial generate");
   assert!(
@@ -247,8 +248,8 @@ fn regenerate_ninja_forwards_quoted_flags() {
   let output = Command::new("ninja")
     .current_dir(&project_dir)
     .arg("-f")
-    .arg(&ninja_path)
-    .arg(&ninja_path)
+    .arg(&ninja_arg)
+    .arg(&ninja_arg)
     .output()
     .expect("run ninja regenerate");
   assert_success("ninja regenerate build.ninja", &output);
@@ -383,10 +384,11 @@ fn workspace_diamond_has_no_duplicate_subninja_and_loads() {
   );
 
   let root_ninja = root.join("target/dev/build.ninja");
+  let root_ninja_arg = PathBuf::from(common::norm_path(&root_ninja));
   let output = Command::new("ninja")
     .current_dir(&root)
     .arg("-f")
-    .arg(&root_ninja)
+    .arg(&root_ninja_arg)
     .args(["-t", "targets"])
     .output()
     .expect("run ninja -t targets");
