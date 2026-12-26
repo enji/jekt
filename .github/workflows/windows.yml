@@ -117,7 +117,7 @@ jobs:
       - name: Run tests
         env:
           RUST_BACKTRACE: "1"
-        run: cargo test --locked
+        run: cargo test --locked --no-fail-fast
 
       - name: Build
         run: cargo build --locked
