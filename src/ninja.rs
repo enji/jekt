@@ -930,6 +930,23 @@ pub(crate) fn sync_compile_commands(
 
   fs::write(&compdb_path, &output.stdout).map_err(|e| format!("Failed to write compile_commands.json: {e}"))?;
 
+  if cfg!(windows) {
+    copy_compile_commands_to_root(root_dir, &output.stdout)?;
+  } else {
+    #[cfg(unix)]
+    sync_compile_commands_symlink(root_dir, profile)?;
+    #[cfg(not(unix))]
+    {
+      let _ = profile;
+      return Err("compile_commands.json symlink is only supported on Unix".to_string());
+    }
+  }
+
+  Ok(())
+}
+
+#[cfg(unix)]
+fn sync_compile_commands_symlink(root_dir: &Path, profile: &str) -> Result<(), String> {
   let root_link = root_dir.join("compile_commands.json");
   let rel_target = PathBuf::from("target").join(profile).join("compile_commands.json");
 
@@ -939,15 +956,41 @@ pub(crate) fn sync_compile_commands(
     fs::remove_file(&root_link).map_err(|e| format!("Failed to replace existing compile_commands.json at root: {e}"))?;
   }
 
-  #[cfg(unix)]
   std::os::unix::fs::symlink(&rel_target, &root_link)
     .map_err(|e| format!("Failed to symlink {} -> {}: {e}", root_link.display(), rel_target.display()))?;
-
-  #[cfg(windows)]
-  std::os::windows::fs::symlink_file(&rel_target, &root_link)
-    .map_err(|e| format!("Failed to symlink {} -> {}: {e}", root_link.display(), rel_target.display()))?;
-
   Ok(())
+}
+
+pub(crate) fn copy_compile_commands_to_root(root_dir: &Path, bytes: &[u8]) -> Result<(), String> {
+  let root_copy = root_dir.join("compile_commands.json");
+  if let Ok(meta) = fs::symlink_metadata(&root_copy)
+    && (meta.file_type().is_symlink() || meta.is_file())
+  {
+    fs::remove_file(&root_copy).map_err(|e| format!("Failed to replace existing compile_commands.json at root: {e}"))?;
+  }
+  fs::write(&root_copy, bytes).map_err(|e| format!("Failed to write compile_commands.json at root: {e}"))
+}
+
+pub(crate) fn root_compile_commands_matches(root_path: &Path, target_path: &Path) -> bool {
+  let Ok(meta) = fs::symlink_metadata(root_path) else {
+    return false;
+  };
+  if !meta.file_type().is_file() {
+    return false;
+  }
+  match (fs::read(root_path), fs::read(target_path)) {
+    (Ok(a), Ok(b)) => a == b,
+    _ => false,
+  }
+}
+
+pub(crate) fn root_compile_commands_synced(root_dir: &Path, target_dir: &Path) -> bool {
+  let root = root_dir.join("compile_commands.json");
+  if cfg!(windows) {
+    root_compile_commands_matches(&root, &target_dir.join("compile_commands.json"))
+  } else {
+    fs::symlink_metadata(&root).is_ok()
+  }
 }
 
 #[cfg(test)]

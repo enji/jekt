@@ -173,7 +173,6 @@ fn run() -> Result<(), String> {
   let target_dir = root_dir.join("target").join(&cfg.profile);
   let ninja_path = target_dir.join("build.ninja");
   let compdb_path = target_dir.join("compile_commands.json");
-  let root_compdb_link = root_dir.join("compile_commands.json");
   let state_path = target_dir.join(".build_state");
 
   // 1. Check fingerprint for file additions, deletions, or Jekt.toml updates
@@ -203,8 +202,8 @@ fn run() -> Result<(), String> {
     None
   };
 
-  // 2. Refresh compile_commands.json and keep project-root symlink synced to active profile
-  if need_regen || !compdb_path.exists() || fs::symlink_metadata(&root_compdb_link).is_err() {
+  // 2. Refresh compile_commands.json and keep project-root entry synced to active profile
+  if need_regen || !compdb_path.exists() || !crate::ninja::root_compile_commands_synced(&root_dir, &target_dir) {
     sync_compile_commands(&root_dir, &target_dir, &ninja_path, &cfg.profile)?;
   }
 

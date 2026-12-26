@@ -39,6 +39,26 @@ pub(crate) fn symlink_points_into_dir(link_path: &Path, target: &Path, dir: &Pat
   normalize_lexical(&resolved).starts_with(normalize_lexical(dir))
 }
 
+pub(crate) fn root_compdb_copy_matches(root_path: &Path, clean_dir: &Path) -> bool {
+  let Ok(root_bytes) = fs::read(root_path) else {
+    return false;
+  };
+  let direct = clean_dir.join("compile_commands.json");
+  if fs::read(&direct).is_ok_and(|bytes| bytes == root_bytes) {
+    return true;
+  }
+  let Ok(entries) = fs::read_dir(clean_dir) else {
+    return false;
+  };
+  for entry in entries.flatten() {
+    let candidate = entry.path().join("compile_commands.json");
+    if candidate.is_file() && fs::read(&candidate).is_ok_and(|bytes| bytes == root_bytes) {
+      return true;
+    }
+  }
+  false
+}
+
 pub(crate) fn clean_project(root_dir: &Path, args: &CleanArgs) -> Result<(), String> {
   if !root_dir.join("Jekt.toml").is_file() {
     return Err("Jekt.toml not found in current directory; refusing to clean".to_string());
@@ -53,13 +73,13 @@ pub(crate) fn clean_project(root_dir: &Path, args: &CleanArgs) -> Result<(), Str
     target_dir
   };
   let root_link = root_dir.join("compile_commands.json");
-  let mut remove_link = false;
-  if let Ok(meta) = fs::symlink_metadata(&root_link)
-    && meta.file_type().is_symlink()
-    && let Ok(target) = fs::read_link(&root_link)
-  {
-    remove_link = symlink_points_into_dir(&root_link, &target, &clean_dir);
-  }
+  let remove_link = match fs::symlink_metadata(&root_link) {
+    Ok(meta) if cfg!(windows) => meta.file_type().is_file() && root_compdb_copy_matches(&root_link, &clean_dir),
+    Ok(meta) if meta.file_type().is_symlink() => fs::read_link(&root_link)
+      .map(|target| symlink_points_into_dir(&root_link, &target, &clean_dir))
+      .unwrap_or(false),
+    _ => false,
+  };
 
   let target_meta = fs::symlink_metadata(&clean_dir).ok();
   if target_meta.is_none() && !remove_link {
@@ -101,6 +121,29 @@ mod tests {
     assert!(validate_profile_name("..").is_err());
     assert!(validate_profile_name("").is_err());
     assert!(validate_profile_name(".").is_err());
+  }
+
+  #[test]
+  fn root_compdb_copy_matches_requires_byte_match_and_regular_file() {
+    let tmp = std::env::temp_dir().join(format!("jekt-clean-copy-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).expect("create temp dir");
+    let root = tmp.join("compile_commands.json");
+    let clean_dir = tmp.join("target/dev");
+    fs::create_dir_all(&clean_dir).expect("create clean dir");
+    let target = clean_dir.join("compile_commands.json");
+    fs::write(&target, b"[]\n").expect("write target compdb");
+    fs::write(&root, b"[]\n").expect("write root compdb");
+    assert!(root_compdb_copy_matches(&root, &clean_dir));
+
+    fs::write(&root, b"edited\n").expect("edit root compdb");
+    assert!(!root_compdb_copy_matches(&root, &clean_dir));
+
+    fs::write(&root, b"[]\n").expect("rewrite matching root compdb");
+    fs::remove_file(&target).expect("remove target compdb");
+    assert!(!root_compdb_copy_matches(&root, &clean_dir));
+
+    let _ = fs::remove_dir_all(&tmp);
   }
 
   #[test]
