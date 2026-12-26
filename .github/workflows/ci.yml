@@ -149,3 +149,93 @@ jobs:
             exit 1
           fi
           grep -q 'test qt6_widgets_builds_and_runs_offscreen ... ok' qt6-widgets-test.log
+
+  windows-msys2-ucrt64:
+    name: Windows / MSYS2 UCRT64
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    env:
+      QT_QPA_PLATFORM: offscreen
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2 UCRT64 environment
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          path-type: inherit
+          install: |
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-qt6-base
+
+      - name: Install Rust GNU toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable-x86_64-pc-windows-gnu
+          components: rustfmt, clippy
+
+      - name: Cache Cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Show tool versions and MSYS2 environment
+        run: |
+          env | grep -E '^(HOME|USERPROFILE|XDG_CONFIG_HOME|MSYSTEM|PATH)=' || true
+          which -a gcc g++ ar ninja pkgconf rm rustc cargo || true
+          type -a gcc g++ ar ninja pkgconf rm rustc cargo || true
+          rustc -vV
+          cargo --version
+          gcc --version | head -n 1
+          ninja --version
+          pkgconf --version
+          pkgconf --modversion Qt6Core Qt6Widgets
+          pkgconf --modversion Qt6Test || echo "Qt6Test not found in pkgconf"
+          pkgconf --variable=libexecdir --variable=host_bins --variable=bindir Qt6Core || true
+          for tool in moc uic rcc; do
+            tool_path=""
+            for var in libexecdir host_bins bindir; do
+              dir="$(pkgconf --variable="$var" Qt6Core 2>/dev/null || true)"
+              if [ -n "$dir" ]; then
+                for candidate in "$dir/$tool.exe" "$dir/$tool"; do
+                  if [ -f "$candidate" ]; then
+                    tool_path="$candidate"
+                    break 2
+                  fi
+                done
+              fi
+            done
+            if [ -z "$tool_path" ]; then
+              for candidate in "$tool-qt6" "$tool"; do
+                if command -v "$candidate" >/dev/null 2>&1; then
+                  tool_path="$(command -v "$candidate")"
+                  break
+                fi
+              done
+            fi
+            if [ -n "$tool_path" ]; then
+              echo "Qt 6 $tool: $tool_path"
+              "$tool_path" --version
+            else
+              echo "Qt 6 $tool not found" >&2
+            fi
+          done
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Run Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Run tests
+        env:
+          RUST_BACKTRACE: "1"
+        run: cargo test --locked
+
+      - name: Build
+        run: cargo build --locked
