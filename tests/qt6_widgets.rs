@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod common;
-use common::{exe_candidates, find_on_path, is_executable, norm_path};
+use common::{exe_candidates, find_on_path, is_executable, ninja_path};
 
 static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
 
@@ -213,7 +213,7 @@ int main(int argc, char** argv) {
   );
   let moc_path = project.join("target/dev/qt/moc_inline/src_main/main.moc");
   assert!(
-    ninja.contains(&format!("build {}: qt_moc_", norm_path(&moc_path))),
+    ninja.contains(&format!("build {}: qt_moc_", ninja_path(&moc_path))),
     "missing inline main.moc edge:\n{ninja}"
   );
 

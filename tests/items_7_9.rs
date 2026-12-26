@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod common;
-use common::{exe_name, find_on_path, norm_path};
+use common::{exe_name, find_on_path};
 
 static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
 
@@ -361,7 +361,7 @@ fn item7b_glob_excludes_and_cache_hit_consistency() {
     "examples/ok.cc",
   ] {
     assert!(
-      ninja.contains(&norm_path(&project.join(included))),
+      ninja.contains(&common::ninja_path(&project.join(included))),
       "expected included path {included} in build.ninja"
     );
   }
@@ -373,7 +373,7 @@ fn item7b_glob_excludes_and_cache_hit_consistency() {
     "examples/skip_dir/main.cc",
   ] {
     assert!(
-      !ninja.contains(&norm_path(&project.join(excluded))),
+      !ninja.contains(&common::ninja_path(&project.join(excluded))),
       "unexpected excluded path {excluded} in build.ninja"
     );
   }
