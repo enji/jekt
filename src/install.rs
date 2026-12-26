@@ -459,13 +459,15 @@ mod tests {
     let tmp = TempDir::new("install-path");
     let bin = tmp.path().join("bin");
     fs::create_dir_all(&bin).expect("create bin dir");
-    let present = format!("{}:/nonexistent", bin.display());
-    assert!(is_dir_in_path(&bin, Some(std::ffi::OsStr::new(present.as_str()))));
-    let trailing = format!("{}/", bin.display());
+    let present = std::env::join_paths([bin.clone(), tmp.path().join("nonexistent")]).expect("join PATH");
+    assert!(is_dir_in_path(&bin, Some(present.as_os_str())));
+    let trailing = format!("{}{}", bin.display(), std::path::MAIN_SEPARATOR);
     assert!(is_dir_in_path(&bin, Some(std::ffi::OsStr::new(trailing.as_str()))));
-    assert!(!is_dir_in_path(&bin, Some(std::ffi::OsStr::new("/nonexistent"))));
+    let missing = tmp.path().join("nonexistent");
+    assert!(!is_dir_in_path(&bin, Some(missing.as_os_str())));
     assert!(!is_dir_in_path(Path::new("."), Some(std::ffi::OsStr::new(""))));
-    assert!(!is_dir_in_path(&bin, Some(std::ffi::OsStr::new(":"))));
+    let empty_entries = std::env::join_paths([Path::new(""), Path::new("")]).expect("join empty PATH");
+    assert!(!is_dir_in_path(&bin, Some(empty_entries.as_os_str())));
     assert!(!is_dir_in_path(&bin, None));
   }
 }

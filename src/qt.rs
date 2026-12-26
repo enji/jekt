@@ -741,7 +741,8 @@ mod tests {
   fn plan_header_moc_inlines_resolves_same_dir_path_qualified_and_warns() {
     let tmp = TempDir::new("header-plan-ok");
     let root = tmp.path();
-    write_file(&root.join("src/plain.h"), "class Plain {};\n");
+    // .hpp avoids colliding with .H on case-insensitive filesystems.
+    write_file(&root.join("src/plain.hpp"), "class Plain {};\n");
     let headers = vec![
       root.join("src/a/widget.h"),
       root.join("src/b/widget.h"),
@@ -768,7 +769,7 @@ mod tests {
         && assignment.include == "sub/moc_thing.cpp"
     }));
     assert!(
-      plan.warnings.iter().any(|warning| warning.contains("src/plain.h")
+      plan.warnings.iter().any(|warning| warning.contains("src/plain.hpp")
         && warning.contains("moc_plain.cpp")
         && warning.contains("src/plain.cpp")),
       "warnings: {:?}",

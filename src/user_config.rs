@@ -870,33 +870,45 @@ mod tests {
 
   #[test]
   fn xdg_discovery_precedence_and_no_user_config() {
-    let explicit = Path::new("/explicit/config.toml");
+    let root = if cfg!(windows) { Path::new(r"C:\") } else { Path::new("/") };
+    let abs = |parts: &[&str]| {
+      let mut path = root.to_path_buf();
+      for part in parts {
+        path.push(part);
+      }
+      path
+    };
+    let explicit = abs(&["explicit", "config.toml"]);
+    let xdg = abs(&["xdg"]);
+    let home = abs(&["home", "user"]);
+    let xdg_config = xdg.join("jekt").join("config.toml");
+    let home_config = home.join(".config").join("jekt").join("config.toml");
     assert_eq!(
-      config_path(Some(explicit), false, Some(os("/xdg")), Some(os("/home/user"))),
-      Some((PathBuf::from("/explicit/config.toml"), true))
+      config_path(Some(explicit.as_path()), false, Some(xdg.as_os_str()), Some(home.as_os_str())),
+      Some((explicit, true))
     );
     assert_eq!(
-      config_path(None, false, Some(os("/xdg")), Some(os("/home/user"))),
-      Some((PathBuf::from("/xdg/jekt/config.toml"), false))
+      config_path(None, false, Some(xdg.as_os_str()), Some(home.as_os_str())),
+      Some((xdg_config.clone(), false))
     );
     assert_eq!(
-      config_path(None, false, Some(os("relative/xdg")), Some(os("/home/user"))),
-      Some((PathBuf::from("/home/user/.config/jekt/config.toml"), false))
+      config_path(None, false, Some(os("relative/xdg")), Some(home.as_os_str())),
+      Some((home_config.clone(), false))
     );
     assert_eq!(
-      config_path(None, false, Some(os("")), Some(os("/home/user"))),
-      Some((PathBuf::from("/home/user/.config/jekt/config.toml"), false))
+      config_path(None, false, Some(os("")), Some(home.as_os_str())),
+      Some((home_config, false))
     );
     assert_eq!(
-      config_path(None, false, Some(os("/xdg")), Some(os(""))),
-      Some((PathBuf::from("/xdg/jekt/config.toml"), false))
+      config_path(None, false, Some(xdg.as_os_str()), Some(os(""))),
+      Some((xdg_config.clone(), false))
     );
     assert_eq!(config_path(None, false, None, None), None);
     assert_eq!(
-      config_path(None, false, Some(os("/xdg")), None),
-      Some((PathBuf::from("/xdg/jekt/config.toml"), false))
+      config_path(None, false, Some(xdg.as_os_str()), None),
+      Some((xdg_config, false))
     );
-    assert_eq!(config_path(None, true, Some(os("/xdg")), Some(os("/home/user"))), None);
+    assert_eq!(config_path(None, true, Some(xdg.as_os_str()), Some(home.as_os_str())), None);
   }
 
   #[test]
