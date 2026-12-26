@@ -127,3 +127,14 @@ For code-generation, scaffold, or flag changes, maintainers and agents can smoke
 ```
 
 Also verify `compile_commands.json` symlink resolution and inspect `target/<profile>/build.ninja` when modifying Ninja rules or flag emission.
+
+## Stopping & Hand-off Policy
+
+- **Stop on environment limits:** If root cause or behavior depends on a target/environment you cannot execute locally (e.g., Windows / MSYS2 UCRT64, remote CI), do NOT apply speculative fixes. Stop once you have inspected the relevant code paths.
+- **Retry cap:** Max 2 hypotheses or 2 failed edit-and-verify cycles for the same symptom. On the 2nd failure (or if the cause is still unconfirmed), stop and hand off to the user.
+- **No broad fishing:** Do not repeatedly re-read files or refactor unrelated code while guessing.
+- **Hand-off format (when stopping):**
+  1. `Confirmed` — facts observed directly from files/logs (`path:line`).
+  2. `Unverified` — at most 2–3 ranked hypotheses (one line each).
+  3. `Ask user to run` — exact copy-pasteable command(s) or a minimal diagnostic probe needed to break the tie.
+  4. `State` — files touched (`none` or list), whether any commit was made.
