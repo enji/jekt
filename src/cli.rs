@@ -24,7 +24,7 @@ pub(crate) enum Commands {
   /// Build and run a binary or example target of the current project
   Run(RunArgs),
   /// Build and run all tests under tests/
-  Test(CommonArgsOnly),
+  Test(TestArgs),
   /// Generate build.ninja and compile_commands.json without building
   Generate(CommonArgsOnly),
   /// Install built binaries, libraries, headers, and .pc files
@@ -166,6 +166,20 @@ pub(crate) struct CommonArgsOnly {
 }
 
 #[derive(Args, Debug, Clone)]
+pub(crate) struct TestArgs {
+  #[command(flatten)]
+  pub(crate) common: CommonBuildOpts,
+  #[command(flatten)]
+  pub(crate) lock: LockArgs,
+  /// Run only the specified test target
+  #[arg(long)]
+  pub(crate) test: Option<String>,
+  /// Arguments passed to each executed test binary
+  #[arg(last = true)]
+  pub(crate) args: Vec<String>,
+}
+
+#[derive(Args, Debug, Clone)]
 pub(crate) struct CleanArgs {
   /// Clean only the release target directory
   #[arg(long, conflicts_with = "profile")]
@@ -290,6 +304,8 @@ pub(crate) struct UninstallArgs {
 pub(crate) struct InstallArgs {
   #[command(flatten)]
   pub(crate) common: CommonBuildOpts,
+  #[command(flatten)]
+  pub(crate) lock: LockArgs,
   /// Installation prefix (defaults to $HOME/.jekt)
   #[arg(long)]
   pub(crate) prefix: Option<PathBuf>,
@@ -310,6 +326,9 @@ pub(crate) struct BuildArgs {
   pub(crate) common: CommonBuildOpts,
   #[command(flatten)]
   pub(crate) lock: LockArgs,
+  /// Build only the specified binary target
+  #[arg(long, conflicts_with_all = ["example", "examples"])]
+  pub(crate) bin: Option<String>,
   /// Build only the specified example target
   #[arg(long, conflicts_with = "examples")]
   pub(crate) example: Option<String>,
@@ -395,5 +414,37 @@ mod tests {
       args.pkgconf.is_none(),
       "pkg-add --pkgconf must stay optional so [toolchain].pkgconf can apply"
     );
+  }
+
+  #[test]
+  fn build_bin_conflicts_with_example_flags() {
+    assert!(Cli::try_parse_from(["jekt", "build", "--bin", "tool", "--example", "demo"]).is_err());
+    assert!(Cli::try_parse_from(["jekt", "build", "--bin", "tool", "--examples"]).is_err());
+    let cli = Cli::try_parse_from(["jekt", "build", "--bin", "tool"]).expect("build --bin");
+    let Commands::Build(args) = cli.command else {
+      panic!("expected build command");
+    };
+    assert_eq!(args.bin.as_deref(), Some("tool"));
+  }
+
+  #[test]
+  fn test_filter_and_trailing_args_parse() {
+    let cli = Cli::parse_from(["jekt", "test", "--test", "first", "--", "--flag", "value"]);
+    let Commands::Test(args) = cli.command else {
+      panic!("expected test command");
+    };
+    assert_eq!(args.test.as_deref(), Some("first"));
+    assert_eq!(args.args, vec!["--flag".to_string(), "value".to_string()]);
+  }
+
+  #[test]
+  fn install_lock_flags_parse() {
+    let cli = Cli::parse_from(["jekt", "install", "--locked"]);
+    let Commands::Install(args) = cli.command else {
+      panic!("expected install command");
+    };
+    assert!(args.lock.locked);
+    assert!(!args.lock.update_lock);
+    assert!(Cli::try_parse_from(["jekt", "install", "--locked", "--update-lock"]).is_err());
   }
 }

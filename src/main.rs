@@ -38,6 +38,24 @@ fn format_missing_example_error(wanted: &str, available: &[(String, PathBuf)]) -
   }
 }
 
+fn format_missing_bin_error(wanted: &str, available: &[(String, PathBuf)]) -> String {
+  if available.is_empty() {
+    format!("Binary target '{wanted}' not found (no binary targets found)")
+  } else {
+    let names: Vec<&str> = available.iter().map(|(n, _)| n.as_str()).collect();
+    format!("Binary target '{wanted}' not found. Available binaries: {}", names.join(", "))
+  }
+}
+
+fn format_missing_test_error(wanted: &str, available: &[PathBuf]) -> String {
+  if available.is_empty() {
+    format!("Test target '{wanted}' not found (no tests found under tests/)")
+  } else {
+    let names: Vec<&str> = available.iter().filter_map(|path| path.file_name().and_then(|n| n.to_str())).collect();
+    format!("Test target '{wanted}' not found. Available tests: {}", names.join(", "))
+  }
+}
+
 fn main() {
   if let Err(err) = run() {
     if err.trim().is_empty() {
@@ -126,21 +144,27 @@ fn run() -> Result<(), String> {
   };
   let root_dir = env::current_dir().map_err(|e| e.to_string())?;
 
+  let (locked, update_lock) = match &cli.command {
+    Commands::Build(b) => (b.lock.locked, b.lock.update_lock),
+    Commands::Run(r) => (r.lock.locked, r.lock.update_lock),
+    Commands::Test(t) => (t.lock.locked, t.lock.update_lock),
+    Commands::Generate(g) => (g.lock.locked, g.lock.update_lock),
+    Commands::Install(i) => (i.lock.locked, i.lock.update_lock),
+    _ => (false, false),
+  };
+  let lock_mode = crate::lockfile::LockMode::from_flags(locked, update_lock)?;
+
   if let Some(args) = install_args
     && args.dry_run
   {
+    if lock_mode == crate::lockfile::LockMode::Locked {
+      let manifest = load_manifest(&root_dir)?;
+      crate::lockfile::sync_lockfile(&root_dir, &manifest, &cfg, lock_mode)?;
+    }
     return crate::install::install_project(&root_dir, &cfg, args);
   }
 
-  if mode != "install" {
-    let (locked, update_lock) = match &cli.command {
-      Commands::Build(b) => (b.lock.locked, b.lock.update_lock),
-      Commands::Run(r) => (r.lock.locked, r.lock.update_lock),
-      Commands::Test(t) => (t.lock.locked, t.lock.update_lock),
-      Commands::Generate(g) => (g.lock.locked, g.lock.update_lock),
-      _ => (false, false),
-    };
-    let lock_mode = crate::lockfile::LockMode::from_flags(locked, update_lock)?;
+  {
     let manifest = load_manifest(&root_dir)?;
     crate::lockfile::sync_lockfile(&root_dir, &manifest, &cfg, lock_mode)?;
   }
@@ -193,7 +217,11 @@ fn run() -> Result<(), String> {
   let excludes = read_manifest_excludes(&root_dir);
 
   if mode == "test" {
-    let test_targets: Vec<PathBuf> = if let Some(project) = &generated {
+    let test_args = match &cli.command {
+      Commands::Test(t) => t,
+      _ => unreachable!(),
+    };
+    let all_test_targets: Vec<PathBuf> = if let Some(project) = &generated {
       project.test_outputs.clone()
     } else {
       let manifest = load_manifest(&root_dir)?;
@@ -202,6 +230,19 @@ fn run() -> Result<(), String> {
         .into_values()
         .map(|(_, out)| out)
         .collect()
+    };
+    let test_targets: Vec<PathBuf> = if let Some(ref wanted) = test_args.test {
+      let matching: Vec<PathBuf> = all_test_targets
+        .iter()
+        .filter(|path| path.file_name().and_then(|name| name.to_str()) == Some(wanted.as_str()))
+        .cloned()
+        .collect();
+      if matching.is_empty() {
+        return Err(format_missing_test_error(wanted, &all_test_targets));
+      }
+      matching
+    } else {
+      all_test_targets
     };
     if test_targets.is_empty() {
       println!("No test files found (place test sources under tests/)");
@@ -214,7 +255,10 @@ fn run() -> Result<(), String> {
     }
     for bin in test_targets {
       println!("Running test: {}", bin.display());
-      let t_status = Command::new(&bin).status().map_err(|e| format!("Failed to run test ({}): {e}", bin.display()))?;
+      let t_status = Command::new(&bin)
+        .args(&test_args.args)
+        .status()
+        .map_err(|e| format!("Failed to run test ({}): {e}", bin.display()))?;
       if !t_status.success() {
         return Err(format!("Test failed: {}", bin.display()));
       }
@@ -225,7 +269,27 @@ fn run() -> Result<(), String> {
       _ => unreachable!(),
     };
 
-    if build_args.example.is_some() || build_args.examples {
+    if let Some(ref wanted_bin) = build_args.bin {
+      let bins: Vec<(String, PathBuf)> = if let Some(project) = &generated {
+        project.bin_outputs.clone()
+      } else {
+        let manifest = load_manifest(&root_dir)?;
+        let files = scan_project_files(&root_dir, &excludes);
+        resolve_bin_targets(&root_dir, &manifest, &files)
+          .into_iter()
+          .map(|bin| {
+            let path = target_dir.join(&bin.name);
+            (bin.name, path)
+          })
+          .collect()
+      };
+      let target_bin = bins
+        .iter()
+        .find(|(name, _)| name == wanted_bin)
+        .map(|(_, path)| path.clone())
+        .ok_or_else(|| format_missing_bin_error(wanted_bin, &bins))?;
+      ninja_cmd.arg(target_bin);
+    } else if build_args.example.is_some() || build_args.examples {
       let examples: Vec<(String, PathBuf)> = if let Some(project) = &generated {
         project.example_outputs.clone()
       } else {
