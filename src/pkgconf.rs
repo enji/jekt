@@ -285,16 +285,35 @@ pub(crate) fn is_executable_file(path: &Path) -> bool {
   true
 }
 
+fn executable_candidates(name: &str) -> Vec<String> {
+  let suffix = std::env::consts::EXE_SUFFIX;
+  if suffix.is_empty() || name.to_ascii_lowercase().ends_with(suffix) {
+    return vec![name.to_string()];
+  }
+  vec![format!("{name}{suffix}"), name.to_string()]
+}
+
+fn looks_like_path(name: &str) -> bool {
+  Path::new(name).is_absolute() || name.contains('/') || (cfg!(windows) && name.contains('\\'))
+}
+
 pub(crate) fn find_in_path(name: &str) -> Option<PathBuf> {
-  if name.contains('/') {
-    let path = PathBuf::from(name);
-    return is_executable_file(&path).then_some(path);
+  if looks_like_path(name) {
+    for candidate in executable_candidates(name) {
+      let path = PathBuf::from(&candidate);
+      if is_executable_file(&path) {
+        return Some(path);
+      }
+    }
+    return None;
   }
   let path_var = env::var_os("PATH")?;
   for dir in env::split_paths(&path_var) {
-    let candidate = dir.join(name);
-    if is_executable_file(&candidate) {
-      return Some(candidate);
+    for candidate in executable_candidates(name) {
+      let candidate_path = dir.join(&candidate);
+      if is_executable_file(&candidate_path) {
+        return Some(candidate_path);
+      }
     }
   }
   None
@@ -387,13 +406,7 @@ pub(crate) struct PkgConfResolver {
 
 impl PkgConfResolver {
   pub(crate) fn pkg_config_path_env(&self) -> String {
-    let mut parts: Vec<String> = self.extra_pc_dirs.iter().map(|p| p.display().to_string()).collect();
-    if let Ok(existing) = env::var("PKG_CONFIG_PATH")
-      && !existing.is_empty()
-    {
-      parts.push(existing);
-    }
-    parts.join(":")
+    join_pkg_config_path(&self.extra_pc_dirs, env::var_os("PKG_CONFIG_PATH").as_deref())
   }
 
   pub(crate) fn query(&self, dep: &DepSpec, static_link: bool) -> Result<ResolvedFlags, String> {
@@ -472,6 +485,17 @@ impl PkgConfResolver {
   }
 }
 
+pub(crate) fn join_pkg_config_path(extra_dirs: &[PathBuf], existing: Option<&std::ffi::OsStr>) -> String {
+  let mut dirs: Vec<PathBuf> = extra_dirs.iter().filter(|path| !path.as_os_str().is_empty()).cloned().collect();
+  if let Some(existing) = existing {
+    dirs.extend(env::split_paths(existing).filter(|path| !path.as_os_str().is_empty()));
+  }
+  match env::join_paths(&dirs) {
+    Ok(joined) => joined.to_string_lossy().into_owned(),
+    Err(_) => dirs.iter().map(|path| path.display().to_string()).collect::<Vec<_>>().join(":"),
+  }
+}
+
 pub(crate) fn resolve_qt_toolchain(resolver: &PkgConfResolver, qt_major: &str) -> Result<QtToolchain, String> {
   let core_pkg = format!("Qt{qt_major}Core");
   let mut candidate_dirs: Vec<PathBuf> = Vec::new();
@@ -484,9 +508,11 @@ pub(crate) fn resolve_qt_toolchain(resolver: &PkgConfResolver, qt_major: &str) -
 
   let find_tool = |name: &str| -> Option<PathBuf> {
     for dir in &candidate_dirs {
-      let p = dir.join(name);
-      if is_executable_file(&p) {
-        return Some(p);
+      for candidate in executable_candidates(name) {
+        let p = dir.join(&candidate);
+        if is_executable_file(&p) {
+          return Some(p);
+        }
       }
     }
     for alt in [format!("{name}-qt{qt_major}"), name.to_string()] {
@@ -552,6 +578,10 @@ fn render_pc_contents(
   lines.join("\n") + "\n"
 }
 
+pub(crate) fn normalize_pc_path(path: &Path) -> String {
+  path.display().to_string().replace('\\', "/")
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn write_pc_file(
   pc_dir: &Path,
@@ -571,18 +601,18 @@ pub(crate) fn write_pc_file(
   let inc_dir = project_dir.join("include");
   let mut cflags_parts = Vec::new();
   if inc_dir.exists() {
-    cflags_parts.push(format!("-I{}", inc_dir.display()));
+    cflags_parts.push(format!("-I{}", normalize_pc_path(&inc_dir)));
   }
   cflags_parts.extend(manual_cflags.iter().cloned());
 
   let mut libs_parts = Vec::new();
   if matches!(lib_kind, "static" | "shared") && lib_output.is_some() {
-    libs_parts.push(format!("-L{} -l{pkg_name}", target_dir.display()));
+    libs_parts.push(format!("-L{} -l{pkg_name}", normalize_pc_path(target_dir)));
   }
   libs_parts.extend(manual_libs.iter().cloned());
 
-  let prefix_display = target_dir.display().to_string();
-  let includedir_display = inc_dir.display().to_string();
+  let prefix_display = normalize_pc_path(target_dir);
+  let includedir_display = normalize_pc_path(&inc_dir);
   let contents = render_pc_contents(
     &prefix_display,
     &prefix_display,
@@ -630,7 +660,7 @@ pub(crate) fn write_install_pc_file(
 
   let pc_pub: Vec<DepSpec> = pub_deps.iter().filter(|d| d.use_pkgconf).cloned().collect();
   let pc_priv: Vec<DepSpec> = priv_deps.iter().filter(|d| d.use_pkgconf).cloned().collect();
-  let prefix_display = install_prefix.display().to_string();
+  let prefix_display = normalize_pc_path(install_prefix);
   let contents = render_pc_contents(
     &prefix_display,
     "${prefix}/lib",
@@ -739,6 +769,49 @@ mod tests {
     assert_eq!(find_in_path(&executable_arg), Some(executable));
     assert_eq!(find_in_path(&plain_arg), None);
     assert_eq!(find_in_path(&missing_arg), None);
+  }
+
+  #[test]
+  fn executable_candidates_prefers_platform_suffix_once() {
+    let candidates = executable_candidates("moc");
+    #[cfg(windows)]
+    assert_eq!(candidates, strings(&["moc.exe", "moc"]));
+    #[cfg(not(windows))]
+    assert_eq!(candidates, strings(&["moc"]));
+
+    if std::env::consts::EXE_SUFFIX.is_empty() {
+      assert_eq!(executable_candidates("moc"), strings(&["moc"]));
+    } else {
+      assert_eq!(executable_candidates("moc.exe"), strings(&["moc.exe"]));
+      assert_eq!(executable_candidates("MOC.EXE"), strings(&["MOC.EXE"]));
+    }
+  }
+
+  #[test]
+  fn join_pkg_config_path_uses_platform_separator_and_skips_empty_entries() {
+    let dir_a = PathBuf::from("/tools/a");
+    let dir_b = PathBuf::from("/tools/b");
+    let dir_c = PathBuf::from("/tools/c");
+    let existing = env::join_paths([&dir_c]).expect("join existing path");
+    let joined = join_pkg_config_path(&[dir_a.clone(), PathBuf::new(), dir_b.clone()], Some(existing.as_os_str()));
+    let parsed: Vec<PathBuf> = env::split_paths(&joined).collect();
+    assert_eq!(parsed, vec![dir_a.clone(), dir_b.clone(), dir_c]);
+
+    let only_extra = join_pkg_config_path(std::slice::from_ref(&dir_a), None);
+    assert_eq!(env::split_paths(&only_extra).collect::<Vec<_>>(), vec![dir_a.clone()]);
+
+    let existing_only = env::join_paths([&dir_b]).expect("join existing path");
+    let inherited = join_pkg_config_path(&[], Some(existing_only.as_os_str()));
+    assert_eq!(env::split_paths(&inherited).collect::<Vec<_>>(), vec![dir_b]);
+  }
+
+  #[test]
+  fn normalize_pc_path_uses_forward_slashes() {
+    assert_eq!(
+      normalize_pc_path(Path::new("C:\\msys64\\ucrt64\\include")),
+      "C:/msys64/ucrt64/include"
+    );
+    assert_eq!(normalize_pc_path(Path::new("/usr/include")), "/usr/include");
   }
 
   #[test]
