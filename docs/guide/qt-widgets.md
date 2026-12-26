@@ -1,10 +1,10 @@
-# Qt Widgets and MOC
+# Qt Widgets
 
 Jekt builds Qt Widgets code-generation rules using Qt's `moc`, `uic`, and `rcc` together with Qt `.pc` files from `pkgconf`. The implementation is split between `src/qt.rs` (detection and planning) and `src/ninja_qt.rs` (rule and edge emission).
 
 Jekt targets **Qt Widgets** applications on Qt 5 and Qt 6. Qt Quick / QML is not supported: `.qml` files are not discovered, `QML_ELEMENT` and related macros are not detected, and `qmltyperegistrar` / `qmlcachegen` are not invoked. `Qt6Quick` / `Qt6Qml` can still be listed as ordinary `pkgconf` dependencies, but QML compilation and registration are left to the user.
 
-Qt 6 Widgets live verification status: `tests/qt6_widgets.rs` builds and runs a minimal Qt 6 Widgets application offscreen and passes locally against Qt 6.12.1. CI has a dedicated Ubuntu Qt 6 Widgets job configured in `.github/workflows/ci.yml`; its first live run is pending.
+Qt 6 Widgets verification status: `tests/qt6_widgets.rs` builds and runs a minimal Qt 6 Widgets application offscreen and passes locally against Qt 6.12.1, and on Debian stable Qt 6.8.2. CI has a dedicated Ubuntu Qt 6 Widgets job configured in `.github/workflows/ci.yml`; its first live run is pending.
 
 ## Enabling Qt Widgets
 
@@ -15,6 +15,8 @@ Qt 6 Widgets live verification status: `tests/qt6_widgets.rs` builds and runs a 
 - Setting `[qt].enabled = false` disables Qt tool discovery and generation.
 - Defaults for an explicit `[qt]` table are `enabled = true`, `version = "6"`, and `modules = ["Widgets"]`. Each module adds a dependency named `Qt<version><module>`.
 
+See [Jekt.toml Reference](../reference/manifest.md#qt) for the schema.
+
 ## Tool Discovery
 
 `moc`, `uic`, and `rcc` are resolved in this order:
@@ -22,6 +24,8 @@ Qt 6 Widgets live verification status: `tests/qt6_widgets.rs` builds and runs a 
 1. Query `libexecdir`, `host_bins`, and `bindir` from `pkgconf --variable=<var> Qt<version>Core`.
 2. Check those candidate directories for executable files.
 3. Search `$PATH` for `<tool>-qt<version>`, then `<tool>` (without calling external `which`).
+
+Tool lookup does not append `.exe` and relies on `Qt<version>Core.pc` variables or `$PATH`; see [Windows notes](../reference/troubleshooting-and-limitations.md#platform-and-language-limitations).
 
 If a tool is missing, Jekt reports an error (for example `Could not find Qt5 'moc' ...`).
 
@@ -139,11 +143,6 @@ int Widget::value() const { return d->value; }
 - Inlined `moc_*.cpp` files are not emitted as standalone translation units in `compile_commands.json`.
 - Generated header MOC files include the header itself. Headers must use `#pragma once` or an include guard.
 
-## Current Qt Widgets Limitations
+## Known Limitations
 
-- `qt_moc` does not receive `-std`.
-- `qt_moc` has no depfile, so transitive header changes referenced by MOC are not tracked automatically.
-- No per-header extra `-I` is added.
-- `[dev-dependencies]` include flags are not passed to `qt_moc`.
-- Qt Quick / QML is not supported: no `.qml` discovery, `QML_ELEMENT` detection, `qmltyperegistrar`, or `qmlcachegen`.
-- Tool lookup does not append `.exe` and relies on `Qt<version>Core.pc` variables or `$PATH`; see the Windows notes in [Limitations](../appendix/limitations.md).
+See [Troubleshooting and Limitations](../reference/troubleshooting-and-limitations.md#qt-widgets-and-moc) for the `qt_moc` limitations, non-goals, and Windows notes.

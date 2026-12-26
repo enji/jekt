@@ -19,16 +19,16 @@ Jekt never implements its own build executor or package manager.
 
 ## Runtime Prerequisites
 
-- Rust and Cargo (Rust Edition 2024)
+- Rust 1.85+ and Cargo (Edition 2024; MSRV not yet verified)
 - `ninja`
 - `pkgconf` (or pass `--pkgconf pkg-config`)
 - `gcc`/`g++` or `clang`/`clang++`
 - `ar` (`gcc-ar` / `llvm-ar` are preferred automatically when LTO is enabled)
-- For Qt Widgets projects: Qt5 or Qt6 `moc`, `uic`, and `rcc` plus the matching `pkgconf` `.pc` files (`Qt5Core`/`Qt5Widgets` or `Qt6Core`/`Qt6Widgets`)
+- For Qt Widgets projects: Qt 5 or Qt 6 `moc`, `uic`, and `rcc` plus the matching `pkgconf` `.pc` files (`Qt5Core`/`Qt5Widgets` or `Qt6Core`/`Qt6Widgets`)
 
 ## Platform / Support Status
 
-- Live integration tests verify Linux with GCC/Clang toolchains and Qt Widgets on Qt5 and Qt6 (`tests/qt6_widgets.rs` passed locally against Qt 6.12.1).
+- Live integration tests verify Linux with GCC/Clang toolchains and Qt Widgets on Qt 5 and Qt 6 (`tests/qt6_widgets.rs` passed locally against Qt 6.12.1, and on Debian stable Qt 6.8.2).
 - A dedicated Ubuntu Qt 6 Widgets CI job is configured in `.github/workflows/ci.yml` (pending its first live CI run).
 - Qt Quick / QML is not supported (no `.qml` discovery, `QML_ELEMENT` detection, `qmltyperegistrar`, or `qmlcachegen`).
 - Windows / MSVC and MSYS2 UCRT64 are not yet supported or verified.
@@ -36,12 +36,16 @@ Jekt never implements its own build executor or package manager.
 ## Build and Install
 
 ```bash
-cargo build --release
+git clone https://github.com/enji/jekt.git
+cd jekt
+cargo build --release --locked
 ./target/release/jekt --help
 
 # Optional: install into Cargo's bin directory
-cargo install --path .
+cargo install --path . --locked
 ```
+
+`crates.io`, AUR, and prebuilt GitHub Releases binaries are not yet published.
 
 ## CLI Quickstart
 
@@ -189,19 +193,21 @@ export LD_LIBRARY_PATH="$HOME/.jekt/lib"  # shared libraries
 ## Tests
 
 ```bash
-cargo test
+cargo test --locked
 ```
 
 The repository contains 54 unit tests and 74 integration tests (`8` in `tests/clean.rs`, `4` in `tests/export_pc.rs`, `8` in `tests/install.rs`, `6` in `tests/items_7_9.rs`, `10` in `tests/lockfile.rs`, `6` in `tests/pkg_edit.rs`, `5` in `tests/pkg_query.rs`, `1` in `tests/qt6_widgets.rs`, `12` in `tests/qt_inline_moc.rs`, `7` in `tests/section5_items.rs`, `7` in `tests/uninstall.rs`).
 
 - Integration tests create isolated temporary directories and clean them with `Drop` guards.
 - Checks that depend on external tools (`gcc`/`g++`, `ninja`, `readelf`, `pkgconf`, Qt tools) print an explicit `SKIP` reason instead of passing silently.
-- The live Qt5 tests probe Qt5 `pkgconf` packages, Qt5 `moc`/`uic`/`rcc`, `g++`, and `ninja`; they cover inline `.moc` in examples/tests and header-MOC inlining, running when prerequisites are available and skipping cleanly otherwise.
-- `tests/qt6_widgets.rs` probes Qt6 `pkgconf` packages (`Qt6Core`/`Qt6Widgets`) and Qt 6 `moc`/`uic`/`rcc`, then builds and runs a minimal Qt 6 Widgets application offscreen.
+- The live Qt 5 tests probe Qt 5 `pkgconf` packages, Qt 5 `moc`/`uic`/`rcc`, `g++`, and `ninja`; they cover inline `.moc` in examples/tests and header-MOC inlining, running when prerequisites are available and skipping cleanly otherwise.
+- `tests/qt6_widgets.rs` probes Qt 6 `pkgconf` packages (`Qt6Core`/`Qt6Widgets`) and Qt 6 `moc`/`uic`/`rcc`, then builds and runs a minimal Qt 6 Widgets application offscreen.
 
 ## Documentation
 
-- [User documentation (English)](docs/en/SUMMARY.md) / [ユーザードキュメント (日本語)](docs/ja/SUMMARY.md) — mdBook-ready manuals; each language tree is standalone.
+- [User documentation (English)](docs/SUMMARY.md) — English is the single canonical documentation source: [Overview](docs/index.md), [Getting Started](docs/getting-started.md), [Projects and Builds](docs/guide/projects-and-builds.md), [Dependencies](docs/guide/dependencies.md), [Qt Widgets](docs/guide/qt-widgets.md), [Install and Packaging](docs/guide/install-and-packaging.md), [Jekt.toml Reference](docs/reference/manifest.md), [CLI Reference](docs/reference/cli.md), and [Troubleshooting and Limitations](docs/reference/troubleshooting-and-limitations.md).
+- [CHANGELOG.md](CHANGELOG.md) — notable changes and release notes.
+- [SECURITY.md](SECURITY.md) — vulnerability reporting and security scope.
 - [Manifest reference](spec/manifest.md) — complete `Jekt.toml` schema, defaults, dependencies, features, and profiles.
 - [Build pipeline](spec/build-pipeline.md) — source discovery, excludes, compilation/linking, flag quoting, LTO/`ar`, `pkgconf`, Qt Widgets MOC/UIC/RCC, fingerprinting, regeneration, and `compile_commands.json`.
 - [AGENTS.md](AGENTS.md) — repository layout, coding conventions, and agent verification commands.

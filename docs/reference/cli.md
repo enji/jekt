@@ -6,14 +6,16 @@ All subcommands use the form `jekt <subcommand>`. Run `jekt --help` for an overv
 
 Available on `build`, `run`, `test`, `generate`, and `install`.
 
-- `--release`: select the `release` profile (takes precedence over `--profile`)
-- `--profile <NAME>`: profile to use (default `dev` for builds; `release` for `install`)
-- `--features <a,b>`: comma-separated features to enable
-- `--no-default-features`: disable the `default` feature
-- `--force`: force regeneration of `build.ninja` and `compile_commands.json`
-- `--pkgconf <BIN>`: `pkgconf` executable (default: `pkgconf`)
-- `--cc <BIN>`: C compiler (overrides `[toolchain].cc` and `$CC`)
-- `--cxx <BIN>`: C++ compiler (overrides `[toolchain].cxx` and `$CXX`)
+| Flag | Notes |
+|---|---|
+| `--release` | Select the `release` profile (takes precedence over `--profile`). |
+| `--profile <NAME>` | Profile to use (default `dev` for builds; `release` for `install`). |
+| `--features <a,b>` | Comma-separated features to enable. |
+| `--no-default-features` | Disable the `default` feature. |
+| `--force` | Force regeneration of `build.ninja` and `compile_commands.json`. |
+| `--pkgconf <BIN>` | `pkgconf` executable (default: `pkgconf`). |
+| `--cc <BIN>` | C compiler (overrides `[toolchain].cc` and `$CC`). |
+| `--cxx <BIN>` | C++ compiler (overrides `[toolchain].cxx` and `$CXX`). |
 
 ### Lockfile Options
 
@@ -60,7 +62,7 @@ Builds and runs all auto-discovered tests under `tests/` plus explicit `[[test]]
 
 Generates `build.ninja` and `compile_commands.json` without compiling with Ninja.
 
-## Install and Remove
+## Install, Clean, and Remove
 
 ### `jekt install [common options] [--prefix <PATH>] [--destdir <PATH>] [--bin <NAME>] [--dry-run]`
 
@@ -71,6 +73,8 @@ The default profile is `release`.
 - `--bin <NAME>`: install only the named binary
 - `--dry-run`: print the plan without building, generating, or writing
 
+See [Install and Packaging](../guide/install-and-packaging.md) for destinations and uninstall behavior.
+
 ### `jekt clean [--release | --profile <NAME>] [--dry-run]`
 
 Runs only in the current directory when `Jekt.toml` exists.
@@ -80,7 +84,7 @@ Runs only in the current directory when `Jekt.toml` exists.
 - `--profile <NAME>`: remove only `target/<NAME>/` (mutually exclusive with `--release`)
 - `--dry-run`: print planned removals only
 
-Profile names are rejected if empty or containing `.`, `..`, `/`, or `\`. Jekt also removes the root `compile_commands.json` symlink only when it points inside the directory being cleaned.
+Profile names are rejected if empty, `.`, or containing `..`, `/`, or `\`; names such as `v1.0` are allowed. Jekt also removes the root `compile_commands.json` symlink only when it points inside the directory being cleaned.
 
 ### `jekt uninstall [--prefix <PATH>] [--destdir <PATH>] [--bin <NAME>] [--dry-run]`
 
@@ -117,7 +121,7 @@ Adds or updates a dependency in `Jekt.toml`.
 - `--no-verify`: skip the `pkgconf` existence check
 - `--dry-run`: print the plan only
 
-`--path` cannot be combined with `@<REQ>`, `--dev`, `--private`, or `--optional`. `pkg-add` updates `Jekt.lock` only when the lockfile already exists and verification is enabled.
+`--path` cannot be combined with `@<REQ>`, `--dev`, `--private`, or `--optional`. `pkg-add` updates `Jekt.lock` only when the lockfile already exists and verification is enabled. See [Dependencies](../guide/dependencies.md#dependency-editing-commands) for details.
 
 ### `jekt pkg-remove <NAME>... [--dev | --private | --workspace] [--dry-run]`
 

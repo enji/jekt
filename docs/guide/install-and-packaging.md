@@ -1,4 +1,4 @@
-# Installation and .pc Output
+# Install and Packaging
 
 ## `jekt install`
 
@@ -93,3 +93,10 @@ Libs: -L${libdir} -lmylib
 - `Cflags` contains `-I${includedir}` when `include/` exists, plus manual cflags from public `pkgconf = false` dependencies.
 - `Libs` contains `-L${libdir} -l<name>` for static/shared targets, plus manual libs from public `pkgconf = false` dependencies.
 - `.pc` files installed by `jekt install` are written in the same format using the real, pre-staging `prefix`.
+
+For consuming installed libraries, set `PKG_CONFIG_PATH` and `LD_LIBRARY_PATH` as needed:
+
+```bash
+export PKG_CONFIG_PATH="$HOME/.jekt/lib/pkgconfig"
+export LD_LIBRARY_PATH="$HOME/.jekt/lib"  # shared libraries
+```
