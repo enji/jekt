@@ -14,7 +14,7 @@ A lightweight, convention-based C/C++ build generator modeled after Cargo. `jekt
 Requires **Rust 1.85+ (Edition 2024)** to build from source (see [Installation](docs/02-installation.md) for details).
 
 ```sh
-git clone [https://github.com/enji/jekt.git](https://github.com/enji/jekt.git)
+git clone https://github.com/enji/jekt.git
 cd jekt
 cargo build --release --locked
 cargo install --path . --locked   # optional
@@ -43,7 +43,7 @@ This prints `Hello from sample1!`.
 
 ## Verification Status (`v0.2.0`)
 
-- **Arch Linux:** 184 passed / 0 failed / 0 ignored (90 unit + 94 integration, no `SKIP`) on `3bc4528` with Qt 5.15.19 and Qt 6.12.1; end-to-end dogfooding passed on a header-only C++23 project (`sprite-engine`).
+- **Arch Linux:** 184 passed / 0 failed / 0 ignored (90 unit + 94 integration, no `SKIP`) on `3bc4528` with Qt 5.15.19 and Qt 6.12.1; end-to-end dogfooding passed on a header-only C++23 project.
 - **Debian stable (`debian:stable-slim`, rootless Podman, `:ro` + `--network none`):** Qt 5.15.15 and Qt 6.8.2 side by side (`pkgconf 1.8.1`, `rustc 1.101.0`, `/usr/lib/qt6/libexec`); full test suite and `cargo clippy --all-targets --locked -- -D warnings` passing on `3bc4528`.
 - **GitHub Actions CI:** Ubuntu Qt 5, Ubuntu Qt 6 Widgets, and Windows MSYS2 UCRT64 jobs pass on `3bc4528`. The Windows job uses GCC 16.2.0, Rust 1.101.0 (`x86_64-pc-windows-gnu`), `ninja 1.13.2`, `pkgconf 3.0.11`, and Qt 6.12.1 (`Qt6Core`, `Qt6Widgets`, `Qt6Test`), including `tests/qt6_widgets.rs` offscreen with no `SKIP`.
 
